@@ -176,8 +176,11 @@ fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltView
             onLookupContact = { query -> viewModel.lookupVaultaContact(query) },
             onSearchUsers = { query -> viewModel.searchVaultaUsers(query) },
             onDismiss = { showSplitBillDialog = false },
-            onSaveSplits = { splits ->
+            onSaveSplits = { splits, creatorExpense ->
                 viewModel.insertSharedSplits(splits)
+                if (creatorExpense != null) {
+                    viewModel.insertExpense(creatorExpense)
+                }
                 showSplitBillDialog = false
             }
         )
@@ -948,18 +951,19 @@ fun TransactionList(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         val icon = Utils.getItemIcon(item)
-                        val isIncomeLike = item.type == "Income" || item.type == "Owed to You" || item.type == "Credit"
                         val isCreditOwe = item.type == "Owed to You" || item.type == "You Owe"
-                        val isSplit = item.type == "Split"
+                        val isSplit = item.type == "Split" || item.uuid.startsWith("sp_")
+                        val isOwedToMe = item.type == "Income" || item.type == "Owed to You" || item.type == "Credit" ||
+                            (isSplit && !item.note.orEmpty().contains("(you owe)"))
+                        val isIncomeLike = isOwedToMe
                         val isSettled = item.note?.contains("[SETTLED]") == true
                         val badge = when {
-                            isSplit -> "Split"
+                            isSplit -> if (isOwedToMe) "Split" else "You Owe"
                             isCreditOwe -> item.type
                             else -> null
                         }
                         val itemColor = when {
-                            isSplit -> Color(0xFF6366F1)
-                            isCreditOwe -> Color(0xFFF59E0B)
+                            isSplit || isCreditOwe -> Color(0xFFF59E0B) // warm gold/amber matching Credit / Owe
                             isIncomeLike -> Green
                             else -> Red
                         }

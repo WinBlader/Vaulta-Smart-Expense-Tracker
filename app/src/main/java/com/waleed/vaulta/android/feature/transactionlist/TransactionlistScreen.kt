@@ -6,7 +6,9 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Icon
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -121,6 +123,31 @@ fun TransactionListScreen(
     var actionMenuItem by remember { mutableStateOf<ExpenseEntity?>(null) }
     var showExportDialog by remember { mutableStateOf(false) }
     var editingCreditOwe by remember { mutableStateOf<com.waleed.vaulta.android.data.model.CreditOweEntity?>(null) }
+    var pendingSettleSplitGroup by remember { mutableStateOf<Pair<String, List<com.waleed.vaulta.android.data.model.SharedSplitEntity>>?>(null) }
+
+    val scope = rememberCoroutineScope()
+
+    pendingSettleSplitGroup?.let { (splitTitle, groupSplits) ->
+        com.waleed.vaulta.android.feature.home.SplitSettleUpDialog(
+            splitTitle = splitTitle,
+            totalBill = groupSplits.firstOrNull()?.totalAmount ?: 0.0,
+            pendingSplits = groupSplits,
+            onDismiss = { pendingSettleSplitGroup = null },
+            onSettleAll = {
+                val gid = groupSplits.firstOrNull()?.groupId
+                if (gid != null) {
+                    viewModel.settleAllInSplitGroup(gid)
+                } else {
+                    groupSplits.forEach { viewModel.settleSharedSplit(it.id) }
+                }
+                pendingSettleSplitGroup = null
+            },
+            onSettleCustom = { selectedSplits, customAmounts ->
+                viewModel.settleSplitCustom(selectedSplits, customAmounts)
+                pendingSettleSplitGroup = null
+            }
+        )
+    }
 
     editingCreditOwe?.let { co ->
         com.waleed.vaulta.android.feature.home.AddCreditOweDialog(
@@ -1320,12 +1347,22 @@ fun TransactionListScreen(
                                 ) {
                                     val icon = Utils.getItemIcon(item)
                                     val formattedAmount = Utils.formatCurrency(item.amount, currentCurrency)
-                                    val isIncomeLike = item.type.equals("Income", ignoreCase = true) || item.type.equals("Owed to You", ignoreCase = true)
                                     val isCreditOwe = item.type.equals("Owed to You", ignoreCase = true) || item.type.equals("You Owe", ignoreCase = true)
+                                    val isSplit = item.type.equals("Split", ignoreCase = true) || item.uuid.startsWith("sp_")
+                                    val isOwedToMe = item.type.equals("Income", ignoreCase = true) ||
+                                        item.type.equals("Owed to You", ignoreCase = true) ||
+                                        item.type.equals("Credit", ignoreCase = true) ||
+                                        (isSplit && !item.note.orEmpty().contains("(you owe)"))
+                                    val isIncomeLike = isOwedToMe
                                     val itemColor = when {
-                                        isCreditOwe -> Color(0xFFF59E0B)
+                                        isCreditOwe || isSplit -> Color(0xFFF59E0B) // warm gold/amber
                                         isIncomeLike -> Green
                                         else -> Red
+                                    }
+                                    val badge = when {
+                                        isSplit -> if (isOwedToMe) "Split" else "You Owe"
+                                        isCreditOwe -> item.type
+                                        else -> null
                                     }
 
                                     Box(
@@ -1333,7 +1370,28 @@ fun TransactionListScreen(
                                             .fillMaxWidth()
                                             .combinedClickable(
                                                 onClick = {
-                                                    selectedItemForReceipt = item
+                                                    if (item.uuid.startsWith("co_")) {
+                                                        val realId = item.uuid.removePrefix("co_")
+                                                        scope.launch {
+                                                             editingCreditOwe = viewModel.getCreditOweById(realId)
+                                                        }
+                                                    } else if (item.uuid.startsWith("sp_")) {
+                                                        val realId = item.uuid.removePrefix("sp_")
+                                                        val allSplits = uiState.sharedSplits
+                                                        val targetSplit = allSplits.firstOrNull { it.id == realId }
+                                                        val groupSplits = if (targetSplit?.groupId != null) {
+                                                            allSplits.filter { it.groupId == targetSplit.groupId && it.status.equals("PENDING", ignoreCase = true) }
+                                                        } else {
+                                                            listOfNotNull(targetSplit?.takeIf { it.status.equals("PENDING", ignoreCase = true) })
+                                                        }
+                                                        if (groupSplits.isNotEmpty()) {
+                                                            pendingSettleSplitGroup = Pair(targetSplit?.title ?: item.title, groupSplits)
+                                                        } else {
+                                                            selectedItemForReceipt = item
+                                                        }
+                                                    } else {
+                                                        selectedItemForReceipt = item
+                                                    }
                                                 },
                                                 onLongClick = {
                                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1348,7 +1406,7 @@ fun TransactionListScreen(
                                             date = Utils.formatStringDateToMonthDayYear(item.date),
                                             color = itemColor,
                                             note = item.note,
-                                            badgeText = if (isCreditOwe) item.type else null,
+                                            badgeText = badge,
                                             modifier = Modifier
                                         )
                                     }

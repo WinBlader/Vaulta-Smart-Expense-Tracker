@@ -60,7 +60,7 @@ fun SplitBillDialog(
     onLookupContact: (suspend (String) -> com.waleed.vaulta.android.data.model.ContactLookupResult)? = null,
     onSearchUsers: (suspend (String) -> List<com.waleed.vaulta.android.data.model.VaultaUserSearchResult>)? = null,
     onDismiss: () -> Unit,
-    onSaveSplits: (List<SharedSplitEntity>) -> Unit
+    onSaveSplits: (List<SharedSplitEntity>, ExpenseEntity?) -> Unit
 ) {
     val context = LocalContext.current
     val currentCurrency = CurrencyManager.selectedCurrency.collectAsState().value
@@ -491,7 +491,7 @@ fun SplitBillDialog(
                                     if (participant.lookupResult.found) {
                                         val nameToShow = participant.lookupResult.displayName ?: "Vaulta user"
                                         Text(
-                                            text = "Vaulta user found: $nameToShow ✓",
+                                            text = "✓ Registered on Vaulta ($nameToShow)",
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = Color(0xFF10B981)
@@ -689,7 +689,23 @@ fun SplitBillDialog(
                                     )
                                 }
 
-                                onSaveSplits(splitEntities)
+                                val creatorShare = if (includeCreator) {
+                                    if (isEqualSplit) equalSharePerPerson else creatorCustomShare
+                                } else 0.0
+
+                                val creatorExpense = if (includeCreator && creatorShare > 0.0) {
+                                    ExpenseEntity(
+                                        id = (UUID.randomUUID().toString().hashCode() and 0x7FFFFFFF),
+                                        title = "${title.trim()} (My Share)",
+                                        amount = creatorShare,
+                                        date = Utils.formatDateToHumanReadableForm(now),
+                                        type = "Expense",
+                                        userId = currentUserId,
+                                        note = "Personal share of split bill: ${title.trim()}"
+                                    )
+                                } else null
+
+                                onSaveSplits(splitEntities, creatorExpense)
                             }
                         },
                         enabled = isValid,

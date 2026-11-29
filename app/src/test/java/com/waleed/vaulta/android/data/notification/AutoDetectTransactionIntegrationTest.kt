@@ -235,7 +235,7 @@ class AutoDetectTransactionIntegrationTest {
         assertNotNull(p3)
         assertEquals("Expense", p3!!.type)
         assertEquals(150.0, p3.amount, 0.01)
-        assertEquals("Paid to xyz@okicici", p3.title)
+        assertEquals("Paid to Xyz", p3.title)
 
         // 4. Received from Person
         val p4 = TransactionNotificationParser.parse(

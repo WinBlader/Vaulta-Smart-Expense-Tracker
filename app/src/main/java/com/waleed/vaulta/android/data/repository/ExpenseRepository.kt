@@ -956,6 +956,8 @@ class ExpenseRepositoryImpl @Inject constructor(
         if (!SupabaseClientProvider.isConfigured() || authUid.isBlank()) return
         try {
             val client = SupabaseClientProvider.client
+            val digits = phone.filter { it.isDigit() }
+            val last10 = if (digits.length >= 10) digits.takeLast(10) else ""
 
             // 1. Fetch remote splits involving this user
             val remoteSplits = client.from("shared_splits").select {
@@ -967,10 +969,15 @@ class ExpenseRepositoryImpl @Inject constructor(
                         }
                         eq("counterparty_id", authUid)
                         if (email.isNotBlank()) {
-                            eq("counterparty_contact", email)
+                            eq("counterparty_contact", email.trim().lowercase())
                         }
                         if (phone.isNotBlank()) {
-                            eq("counterparty_contact", phone)
+                            eq("counterparty_contact", phone.trim())
+                        }
+                        if (last10.length == 10) {
+                            eq("counterparty_contact", last10)
+                            eq("counterparty_contact", "+91$last10")
+                            eq("counterparty_contact", "+91 $last10")
                         }
                     }
                 }
@@ -978,9 +985,12 @@ class ExpenseRepositoryImpl @Inject constructor(
 
             for (remote in remoteSplits) {
                 // If counterparty_contact matched our email or phone, but counterparty_id wasn't set, claim it
-                val shouldClaimCounterparty = remote.counterpartyId.isNullOrBlank() &&
-                    ((email.isNotBlank() && remote.counterpartyContact == email) ||
-                     (phone.isNotBlank() && remote.counterpartyContact == phone))
+                val remoteDigits = remote.counterpartyContact?.filter { it.isDigit() } ?: ""
+                val remoteLast10 = if (remoteDigits.length >= 10) remoteDigits.takeLast(10) else ""
+                val phoneMatches = (phone.isNotBlank() && remote.counterpartyContact == phone) ||
+                        (last10.length == 10 && remoteLast10 == last10)
+                val emailMatches = email.isNotBlank() && remote.counterpartyContact.equals(email, ignoreCase = true)
+                val shouldClaimCounterparty = remote.counterpartyId.isNullOrBlank() && (phoneMatches || emailMatches)
 
                 val effectiveCounterpartyId = if (shouldClaimCounterparty) authUid else remote.counterpartyId
 
@@ -1045,6 +1055,17 @@ class ExpenseRepositoryImpl @Inject constructor(
         if (!SupabaseClientProvider.isConfigured()) return
         val authUid = ensureAuthenticatedSession() ?: return
         try {
+            var counterpartyId = split.counterpartyId
+            val contact = split.counterpartyContact?.trim()
+            if (counterpartyId.isNullOrBlank() && !contact.isNullOrBlank()) {
+                val lookup = lookupVaultaContact(contact)
+                if (lookup.found && !lookup.userId.isNullOrBlank()) {
+                    counterpartyId = lookup.userId
+                    val updatedEntity = split.copy(counterpartyId = counterpartyId)
+                    sharedSplitDao.updateSharedSplit(updatedEntity)
+                }
+            }
+
             val client = SupabaseClientProvider.client
             val dto = SharedSplitDto(
                 id = split.id,
@@ -1055,7 +1076,7 @@ class ExpenseRepositoryImpl @Inject constructor(
                 creatorId = if (split.creatorId == "guest" || split.creatorId.isBlank()) authUid else split.creatorId,
                 creatorName = split.creatorName,
                 creatorContact = split.creatorContact,
-                counterpartyId = split.counterpartyId,
+                counterpartyId = counterpartyId,
                 counterpartyName = split.counterpartyName,
                 counterpartyContact = split.counterpartyContact,
                 direction = split.direction,
@@ -1167,6 +1188,9 @@ class ExpenseRepositoryImpl @Inject constructor(
         if (!SupabaseClientProvider.isConfigured() || authUid.isBlank()) return
         try {
             val client = SupabaseClientProvider.client
+            val digits = phone.filter { it.isDigit() }
+            val last10 = if (digits.length >= 10) digits.takeLast(10) else ""
+
             val remoteEntries = client.from("credit_owe").select {
                 filter {
                     or {
@@ -1176,19 +1200,27 @@ class ExpenseRepositoryImpl @Inject constructor(
                         }
                         eq("counterparty_id", authUid)
                         if (email.isNotBlank()) {
-                            eq("counterparty_contact", email)
+                            eq("counterparty_contact", email.trim().lowercase())
                         }
                         if (phone.isNotBlank()) {
-                            eq("counterparty_contact", phone)
+                            eq("counterparty_contact", phone.trim())
+                        }
+                        if (last10.length == 10) {
+                            eq("counterparty_contact", last10)
+                            eq("counterparty_contact", "+91$last10")
+                            eq("counterparty_contact", "+91 $last10")
                         }
                     }
                 }
             }.decodeList<com.waleed.vaulta.android.data.model.CreditOweDto>()
 
             for (remote in remoteEntries) {
-                val shouldClaimCounterparty = remote.counterpartyId.isNullOrBlank() &&
-                    ((email.isNotBlank() && remote.counterpartyContact == email) ||
-                     (phone.isNotBlank() && remote.counterpartyContact == phone))
+                val remoteDigits = remote.counterpartyContact?.filter { it.isDigit() } ?: ""
+                val remoteLast10 = if (remoteDigits.length >= 10) remoteDigits.takeLast(10) else ""
+                val phoneMatches = (phone.isNotBlank() && remote.counterpartyContact == phone) ||
+                        (last10.length == 10 && remoteLast10 == last10)
+                val emailMatches = email.isNotBlank() && remote.counterpartyContact.equals(email, ignoreCase = true)
+                val shouldClaimCounterparty = remote.counterpartyId.isNullOrBlank() && (phoneMatches || emailMatches)
 
                 val effectiveCounterpartyId = if (shouldClaimCounterparty) authUid else remote.counterpartyId
 
@@ -1237,11 +1269,22 @@ class ExpenseRepositoryImpl @Inject constructor(
         if (!SupabaseClientProvider.isConfigured()) return
         val authUid = ensureAuthenticatedSession() ?: return
         try {
+            var counterpartyId = entry.counterpartyId
+            val contact = entry.counterpartyContact?.trim()
+            if (counterpartyId.isNullOrBlank() && !contact.isNullOrBlank()) {
+                val lookup = lookupVaultaContact(contact)
+                if (lookup.found && !lookup.userId.isNullOrBlank()) {
+                    counterpartyId = lookup.userId
+                    val updatedEntity = entry.copy(counterpartyId = counterpartyId)
+                    creditOweDao.updateCreditOwe(updatedEntity)
+                }
+            }
+
             val client = SupabaseClientProvider.client
             val dto = com.waleed.vaulta.android.data.model.CreditOweDto(
                 id = entry.id,
                 userId = if (entry.userId == "guest" || entry.userId.isBlank()) authUid else entry.userId,
-                counterpartyId = entry.counterpartyId,
+                counterpartyId = counterpartyId,
                 personName = entry.personName,
                 counterpartyContact = entry.counterpartyContact,
                 type = entry.type,

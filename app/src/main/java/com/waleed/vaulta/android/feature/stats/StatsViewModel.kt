@@ -31,8 +31,14 @@ data class ChartData(
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class StatsViewModel @Inject constructor(
-    private val expenseRepository: ExpenseRepository
+    private val expenseRepository: ExpenseRepository,
+    private val sessionManager: com.waleed.vaulta.android.data.session.UserSessionManager
 ) : BaseViewModel() {
+
+    val currentUser = sessionManager.currentUser
+
+    val sharedSplits: StateFlow<List<com.waleed.vaulta.android.data.model.SharedSplitEntity>> =
+        expenseRepository.getAllSharedSplits().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _selectedType = MutableStateFlow("Expense")
     val selectedType: StateFlow<String> = _selectedType.asStateFlow()
@@ -153,6 +159,36 @@ class StatsViewModel @Inject constructor(
     fun settleCreditOwe(id: String) {
         viewModelScope.launch {
             expenseRepository.settleCreditOwe(id)
+        }
+    }
+
+    fun settleSharedSplit(id: String) {
+        viewModelScope.launch {
+            expenseRepository.settleSharedSplit(id)
+        }
+    }
+
+    fun settleAllInSplitGroup(groupId: String) {
+        viewModelScope.launch {
+            val allSplits = sharedSplits.value
+            val groupSplits = allSplits.filter { (it.groupId == groupId) && it.status.equals("PENDING", ignoreCase = true) }
+            for (split in groupSplits) {
+                expenseRepository.settleSharedSplit(split.id)
+            }
+        }
+    }
+
+    fun settleSplitCustom(splitsToSettle: List<com.waleed.vaulta.android.data.model.SharedSplitEntity>, customAmounts: Map<String, Double>) {
+        viewModelScope.launch {
+            for (split in splitsToSettle) {
+                val customAmt = customAmounts[split.id]
+                if (customAmt != null && customAmt < split.splitAmount && customAmt > 0) {
+                    val remaining = split.splitAmount - customAmt
+                    expenseRepository.updateSharedSplit(split.copy(splitAmount = remaining))
+                } else {
+                    expenseRepository.settleSharedSplit(split.id)
+                }
+            }
         }
     }
 

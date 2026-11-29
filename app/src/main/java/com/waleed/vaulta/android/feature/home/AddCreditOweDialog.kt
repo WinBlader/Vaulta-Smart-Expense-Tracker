@@ -300,7 +300,7 @@ fun AddCreditOweDialog(
                     if (lookupResult!!.found) {
                         val nameToShow = lookupResult!!.displayName ?: "Vaulta user"
                         Text(
-                            text = "Vaulta user found: $nameToShow ✓",
+                            text = "✓ Registered on Vaulta ($nameToShow)",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color(0xFF10B981)
@@ -443,29 +443,42 @@ fun AddCreditOweDialog(
                 Spacer(modifier = Modifier.height(20.dp))
 
                 // Buttons
+                if (initialEntity != null && initialEntity.status.equals("PENDING", ignoreCase = true) && onSettle != null) {
+                    Button(
+                        onClick = {
+                            onSettle()
+                            onDismiss()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Settle Up", fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (initialEntity != null && initialEntity.status.equals("PENDING", ignoreCase = true) && onSettle != null) {
-                        Button(
-                            onClick = {
-                                onSettle()
-                                onDismiss()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("Settle Up", fontWeight = FontWeight.Bold, color = Color.White)
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
-
-                    TextButton(onClick = onDismiss) {
-                        Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
                             val parsedAmount = amount.toDoubleOrNull() ?: 0.0
@@ -482,12 +495,21 @@ fun AddCreditOweDialog(
                             }
                         },
                         enabled = personName.isNotBlank() && (amount.toDoubleOrNull() ?: 0.0) > 0,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFFF59E0B)
                         ),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("Save", fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(
+                            text = "Save",
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }

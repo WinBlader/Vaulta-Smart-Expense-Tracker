@@ -593,8 +593,8 @@ fun ProfileScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
         ) {
-            // Compact curved top header with statusBarsPadding + 56.dp top bar + 24.dp curved bottom
-            Box(
+            // Compact curved top header with statusBarsPadding + 56.dp top bar + 16.dp bottom spacing
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
@@ -662,15 +662,16 @@ fun ProfileScreen(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(16.dp))
             }
+
+            Spacer(modifier = Modifier.height(16.dp))
 
             // Cards Content
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .offset(y = (-16).dp)
             ) {
                 // Header Profile Info Banner
                 Column(

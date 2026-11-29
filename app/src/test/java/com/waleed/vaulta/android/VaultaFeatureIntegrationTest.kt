@@ -825,6 +825,30 @@ class VaultaFeatureIntegrationTest {
         )
         assertNotNull(result2)
         assertEquals("Paid to Rahul Sharma", result2!!.title)
+
+        val result3 = parser.parse(
+            packageName = "com.google.android.apps.messaging",
+            title = "Bank Debit",
+            text = "Debited INR 10.00; UPI/P2M/921560000000/RAHUL SHARMA"
+        )
+        assertNotNull(result3)
+        assertEquals("Paid to Rahul Sharma", result3!!.title)
+
+        val result4 = parser.parse(
+            packageName = "com.google.android.apps.messaging",
+            title = "Bank Debit",
+            text = "Sent Rs.10 to rahul.sharma@okaxis via UPI"
+        )
+        assertNotNull(result4)
+        assertEquals("Paid to Rahul Sharma", result4!!.title)
+
+        val result5 = parser.parse(
+            packageName = "com.google.android.apps.messaging",
+            title = "Bank Debit",
+            text = "Debited Rs 10 from A/c XX1234 to UPI Transfer (9215600000)"
+        )
+        assertNotNull(result5)
+        assertTrue("Should fallback cleanly instead of displaying noise string", result5!!.title == "Paid via UPI" || result5.title.startsWith("Paid via"))
     }
 
     @Test

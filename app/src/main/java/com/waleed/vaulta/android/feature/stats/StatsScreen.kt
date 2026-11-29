@@ -79,9 +79,34 @@ fun StatsScreen(
     val chartData = viewModel.getChartData(rawSummaries)
 
     val scope = rememberCoroutineScope()
+    val currentUser by viewModel.currentUser.collectAsState()
+    val currentUserId = currentUser?.id ?: ""
     var pendingDeleteExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
     var selectedItemForReceipt by remember { mutableStateOf<ExpenseEntity?>(null) }
     var editingCreditOweEntity by remember { mutableStateOf<com.waleed.vaulta.android.data.model.CreditOweEntity?>(null) }
+    var pendingSettleSplitGroup by remember { mutableStateOf<Pair<String, List<com.waleed.vaulta.android.data.model.SharedSplitEntity>>?>(null) }
+
+    pendingSettleSplitGroup?.let { (splitTitle, groupSplits) ->
+        com.waleed.vaulta.android.feature.home.SplitSettleUpDialog(
+            splitTitle = splitTitle,
+            totalBill = groupSplits.firstOrNull()?.totalAmount ?: 0.0,
+            pendingSplits = groupSplits,
+            onDismiss = { pendingSettleSplitGroup = null },
+            onSettleAll = {
+                val gid = groupSplits.firstOrNull()?.groupId
+                if (gid != null) {
+                    viewModel.settleAllInSplitGroup(gid)
+                } else {
+                    groupSplits.forEach { viewModel.settleSharedSplit(it.id) }
+                }
+                pendingSettleSplitGroup = null
+            },
+            onSettleCustom = { selectedSplits, customAmounts ->
+                viewModel.settleSplitCustom(selectedSplits, customAmounts)
+                pendingSettleSplitGroup = null
+            }
+        )
+    }
 
     selectedItemForReceipt?.let { item ->
         TransactionReceiptDialog(
@@ -366,12 +391,46 @@ fun StatsScreen(
                             editingCreditOweEntity = viewModel.getCreditOweById(realId)
                         }
                     } else if (item.uuid.startsWith("sp_")) {
-                        navController.navigate("/all_transactions")
+                        val realId = item.uuid.removePrefix("sp_")
+                        scope.launch {
+                            val allSplits = viewModel.sharedSplits.value
+                            val targetSplit = allSplits.firstOrNull { it.id == realId }
+                            val groupSplits = if (targetSplit?.groupId != null) {
+                                allSplits.filter { it.groupId == targetSplit.groupId && it.status.equals("PENDING", ignoreCase = true) }
+                            } else {
+                                listOfNotNull(targetSplit?.takeIf { it.status.equals("PENDING", ignoreCase = true) })
+                            }
+                            if (groupSplits.isNotEmpty()) {
+                                pendingSettleSplitGroup = Pair(targetSplit?.title ?: item.title, groupSplits)
+                            } else {
+                                navController.navigate("/all_transactions")
+                            }
+                        }
                     } else {
                         selectedItemForReceipt = item
                     }
                 },
                 onDeleteClicked = { pendingDeleteExpense = it },
+                onSettleClicked = { item ->
+                    if (item.uuid.startsWith("co_")) {
+                        val realId = item.uuid.removePrefix("co_")
+                        viewModel.settleCreditOwe(realId)
+                    } else if (item.uuid.startsWith("sp_")) {
+                        val realId = item.uuid.removePrefix("sp_")
+                        scope.launch {
+                            val allSplits = viewModel.sharedSplits.value
+                            val targetSplit = allSplits.firstOrNull { it.id == realId }
+                            val groupSplits = if (targetSplit?.groupId != null) {
+                                allSplits.filter { it.groupId == targetSplit.groupId && it.status.equals("PENDING", ignoreCase = true) }
+                            } else {
+                                listOfNotNull(targetSplit?.takeIf { it.status.equals("PENDING", ignoreCase = true) })
+                            }
+                            if (groupSplits.isNotEmpty()) {
+                                pendingSettleSplitGroup = Pair(targetSplit?.title ?: item.title, groupSplits)
+                            }
+                        }
+                    }
+                },
                 onSeeAllClicked = {
                     navController.navigate("/all_transactions")
                 }

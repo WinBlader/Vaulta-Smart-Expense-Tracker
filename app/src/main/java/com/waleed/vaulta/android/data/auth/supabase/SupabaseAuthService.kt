@@ -1009,7 +1009,8 @@ class SupabaseAuthService @Inject constructor(
     }
 
     /**
-     * Looks up a registered Vaulta user by email or mobile number using secure RPC lookup_vaulta_contact.
+     * Looks up a registered Vaulta user by email or mobile number using secure RPC lookup_vaulta_contact,
+     * normalized phone checks, and direct profiles fallback.
      * Returns found = false if offline, guest, or not found.
      */
     suspend fun lookupVaultaContact(query: String): com.waleed.vaulta.android.data.model.ContactLookupResult = withContext(Dispatchers.IO) {
@@ -1019,11 +1020,79 @@ class SupabaseAuthService @Inject constructor(
         }
         try {
             ensureSessionInitialized()
-            val rpcParams = buildJsonObject {
-                put("p_query", cleanQuery)
+
+            val digitsOnly = cleanQuery.filter { it.isDigit() }
+            val last10 = if (digitsOnly.length >= 10) digitsOnly.takeLast(10) else ""
+
+            // 1. Try secure RPC with multiple normalized query variations
+            val queryVariations = mutableListOf(cleanQuery)
+            if (cleanQuery.contains("@")) {
+                val lowerEmail = cleanQuery.lowercase()
+                if (lowerEmail != cleanQuery) queryVariations.add(lowerEmail)
+            } else if (last10.length == 10) {
+                if (!queryVariations.contains(last10)) queryVariations.add(last10)
+                val withPlus91 = "+91$last10"
+                if (!queryVariations.contains(withPlus91)) queryVariations.add(withPlus91)
             }
-            val result = client.postgrest.rpc("lookup_vaulta_contact", rpcParams).decodeAs<com.waleed.vaulta.android.data.model.ContactLookupResult>()
-            result
+
+            for (q in queryVariations) {
+                try {
+                    val rpcParams = buildJsonObject {
+                        put("p_query", q)
+                    }
+                    val result = client.postgrest.rpc("lookup_vaulta_contact", rpcParams)
+                        .decodeAs<com.waleed.vaulta.android.data.model.ContactLookupResult>()
+                    if (result.found && !result.userId.isNullOrBlank()) {
+                        return@withContext result
+                    }
+                } catch (_: Exception) {}
+            }
+
+            // 2. Direct lookup fallback against profiles
+            try {
+                val profile = if (cleanQuery.contains("@")) {
+                    client.from("profiles").select {
+                        filter {
+                            eq("email", cleanQuery.lowercase())
+                        }
+                    }.decodeList<ProfileDto>().firstOrNull()
+                } else if (last10.length == 10) {
+                    client.from("profiles").select {
+                        filter {
+                            or {
+                                eq("phone_number", last10)
+                                eq("phone_number", "+91$last10")
+                                eq("phone_number", "+91 $last10")
+                                like("phone_number", "%$last10")
+                            }
+                        }
+                    }.decodeList<ProfileDto>().firstOrNull()
+                } else null
+
+                if (profile != null && !profile.id.isNullOrBlank()) {
+                    return@withContext com.waleed.vaulta.android.data.model.ContactLookupResult(
+                        found = true,
+                        userId = profile.id,
+                        displayName = profile.displayName ?: profile.fullName ?: "Vaulta User"
+                    )
+                }
+            } catch (_: Exception) {}
+
+            // 3. Fallback to search_vaulta_users
+            if (last10.length == 10 || cleanQuery.contains("@")) {
+                val searchKey = if (last10.length == 10) last10 else cleanQuery
+                val users = searchVaultaUsers(searchKey)
+                val matched = users.firstOrNull()
+                if (matched != null && matched.userId.isNotBlank()) {
+                    return@withContext com.waleed.vaulta.android.data.model.ContactLookupResult(
+                        found = true,
+                        userId = matched.userId,
+                        displayName = matched.displayName
+                    )
+                }
+            }
+
+            com.waleed.vaulta.android.data.model.ContactLookupResult(found = false)
         } catch (e: Exception) {
             Log.w(TAG, "Notice during contact lookup for '$cleanQuery': ${e.message}")
             com.waleed.vaulta.android.data.model.ContactLookupResult(found = false)

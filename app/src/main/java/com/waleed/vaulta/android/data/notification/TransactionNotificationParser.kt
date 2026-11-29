@@ -319,7 +319,11 @@ object TransactionNotificationParser {
         val (currencyCode, currencySymbol) = normalizeCurrency(rawCurrency)
 
         // 5. Extract merchant / payee name and determine category
-        val rawMerchant = extractMerchant(title, fullBody, packageName)
+        val rawMerchant = if (type == "Expense") {
+            extractDebitPayee(combinedText) ?: extractMerchant(title, fullBody, packageName)
+        } else {
+            extractMerchant(title, fullBody, packageName)
+        }
         val category = mapCategory(rawMerchant, combinedText, type)
 
         val appNames = listOf(
@@ -490,13 +494,73 @@ object TransactionNotificationParser {
         return null
     }
 
+    /**
+     * Extracts outgoing UPI / bank debit payee names from SMS text, checking slash-delimited segments,
+     * explicit payee verbs, and VPA formats, while strictly ignoring noise tokens and digits.
+     */
+    fun extractDebitPayee(fullText: String): String? {
+        // 1. Slash-delimited bank UPI strings like UPI/P2P/<ref>/<PAYEE NAME> or UPI/<ref>/<PAYEE NAME>
+        // Pick the alphabetic segment that is not UPI, P2P, P2M, DR, CR, or a bank code.
+        val slashUpiPattern = Regex("""(?i)\bUPI/([A-Za-z0-9/._\- ]+)""")
+        val slashMatch = slashUpiPattern.find(fullText)
+        if (slashMatch != null) {
+            val segments = slashMatch.groupValues[1].split("/").map { it.trim() }.filter { it.isNotBlank() }
+            val noiseSegmentTokens = setOf(
+                "UPI", "P2P", "P2M", "DR", "CR", "NA", "REF", "PAYMENT", "TRANSFER",
+                "HDFC", "ICICI", "SBI", "AXIS", "KOTAK", "PNB", "BOB", "YES", "PAYTM"
+            )
+            for (seg in segments.reversed()) {
+                val segUpper = seg.uppercase(Locale.US)
+                if (noiseSegmentTokens.contains(segUpper)) continue
+                if (seg.matches(Regex("""^\d+$""")) || seg.matches(Regex("""^(?i)(?:ref(?:no)?\.?\s*)?\d{4,}$"""))) continue
+                if (seg.count { it.isLetter() } >= 2) {
+                    val cleaned = cleanMerchantName(seg)
+                    if (cleaned.isNotBlank()) return cleaned
+                }
+            }
+        }
+
+        // 2. Explicit phrases: (?:paid to|sent to|trf to|transferred to|to|paid)\s+([A-Za-z][A-Za-z0-9 .&'_-]{1,40})
+        // stopping before via, on, ref, upi, from, a/c, at, or newline
+        val explicitPayeePattern = Regex(
+            """(?i)\b(?:paid\s+to|sent\s+to|trf\s+to|transferred\s+to|to|paid)\s+([A-Za-z][A-Za-z0-9\s.&'_-]{1,40}?)(?:\s+(?:via|using|on\s+\d|ref|refno|rrn|upi|from|a/c|acct|at|bal|avl|\.|\band\b|$)|\r?\n|$)"""
+        )
+        val explicitMatches = explicitPayeePattern.findAll(fullText)
+        for (m in explicitMatches) {
+            val rawCandidate = m.groupValues[1].trim()
+            val cleaned = cleanMerchantName(rawCandidate)
+            if (cleaned.isNotBlank()) {
+                return cleaned
+            }
+        }
+
+        // 3. VPA fallback: if a UPI ID like rahul.sharma@okicici or rahul@upi is present
+        // format the username before @ cleanly (Rahul Sharma)
+        val vpaPattern = Regex("""(?i)\b([a-zA-Z][a-zA-Z0-9.\-_]{1,30})@([a-zA-Z0-9]{2,15})\b""")
+        val vpaMatch = vpaPattern.find(fullText)
+        if (vpaMatch != null) {
+            val vpaUser = vpaMatch.groupValues[1]
+            val cleanedUser = vpaUser.replace(Regex("""[._\-]+"""), " ").trim()
+            if (cleanedUser.count { it.isLetter() } >= 2 && !cleanedUser.matches(Regex("""^\d+$"""))) {
+                val formatted = cleanedUser.split(" ")
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ") { word ->
+                        word.lowercase(Locale.US).replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+                    }
+                val cleaned = cleanMerchantName(formatted)
+                if (cleaned.isNotBlank()) return cleaned
+            }
+        }
+
+        return null
+    }
+
     private fun cleanMerchantName(name: String): String {
         val trimmed = name.trim()
 
-        // 1. If pure phone number (e.g. 10 to 12 digits or with +91)
-        if (trimmed.matches(Regex("""^\+?\d{10,13}$"""))) {
-            val digits = trimmed.removePrefix("+91").removePrefix("+")
-            return "UPI Transfer ($digits)"
+        // 1. If pure phone number or reference digits, never use as merchant/recipient name
+        if (trimmed.matches(Regex("""^\+?\d{6,15}$"""))) {
+            return ""
         }
 
         // If candidate is a date format like "22-Nov-26" or "22/11/2026", discard
@@ -533,8 +597,16 @@ object TransactionNotificationParser {
             .trim()
 
         // Explicitly check for generic noise tokens that shouldn't serve as a person/merchant name alone
-        val noiseTokens = setOf("UPI", "UPI TRANSFER", "BANK", "ACCOUNT", "A/C", "VPA", "REF", "IMPS", "NEFT", "RTGS", "PAYMENT", "TRANSFER")
-        if (noiseTokens.contains(stripped.uppercase(Locale.US))) {
+        val noiseTokens = setOf(
+            "UPI", "UPI TRANSFER", "TRANSFER", "BANK", "ACCOUNT", "A/C", "VPA", "REF", "REFNO",
+            "IMPS", "NEFT", "RTGS", "PAYMENT", "PAYMENT TO", "PAID VIA UPI", "DEBIT", "DEBITED", "CR", "DR"
+        )
+        val upperStripped = stripped.uppercase(Locale.US)
+        if (noiseTokens.contains(upperStripped) ||
+            upperStripped.startsWith("UPI TRANSFER") ||
+            upperStripped.startsWith("UPI-") ||
+            stripped.matches(Regex("""^(?i)(?:upi\s+)?transfer(?:\s*\(.*\))?$"""))
+        ) {
             return ""
         }
 
