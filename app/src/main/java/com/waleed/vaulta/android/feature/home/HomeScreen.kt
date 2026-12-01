@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -126,7 +127,7 @@ fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltView
 
     val userState by viewModel.user.collectAsState()
     val currentCurrency by com.waleed.vaulta.android.data.CurrencyManager.selectedCurrency.collectAsState()
-    val greetingName = userState?.name?.ifEmpty { "User" } ?: "User"
+    val greetingName = userState?.name?.trim()?.takeIf { it.isNotBlank() && it != "..." } ?: "User"
     var showFeedbackDialog by remember { mutableStateOf(false) }
     var showAddCreditOweDialog by remember { mutableStateOf(false) }
     var showSplitBillDialog by remember { mutableStateOf(false) }
@@ -136,7 +137,12 @@ fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltView
     var pendingSettleCreditOweId by remember { mutableStateOf<String?>(null) }
     var pendingSettleSplitGroup by remember { mutableStateOf<Pair<String, List<com.waleed.vaulta.android.data.model.SharedSplitEntity>>?>(null) }
     var editingCreditOweEntity by remember { mutableStateOf<com.waleed.vaulta.android.data.model.CreditOweEntity?>(null) }
+    var editingSplitGroup by remember { mutableStateOf<Pair<com.waleed.vaulta.android.data.model.SharedSplitEntity, List<com.waleed.vaulta.android.data.model.SharedSplitEntity>>?>(null) }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        viewModel.syncData()
+    }
 
     actionMenuItem?.let { item ->
         TransactionActionMenuBottomSheet(
@@ -167,7 +173,9 @@ fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltView
 
     if (showSplitBillDialog) {
         val userKey = userState?.id?.ifBlank { "guest" } ?: "guest"
-        val userName = userState?.name?.ifBlank { "You" } ?: "You"
+        val userName = userState?.name?.trim()?.takeIf { it.isNotBlank() && it != "..." }
+            ?: userState?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+            ?: "Vaulta User"
         val userContact = userState?.email?.ifBlank { userState?.phoneNumber ?: "" } ?: ""
         SplitBillDialog(
             currentUserId = userKey,
@@ -330,6 +338,30 @@ fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltView
                 )
                 viewModel.updateCreditOwe(updated)
                 editingCreditOweEntity = null
+            }
+        )
+    }
+
+    editingSplitGroup?.let { (targetSplit, groupSplits) ->
+        SplitDetailsEditDialog(
+            targetSplit = targetSplit,
+            groupSplits = groupSplits,
+            currentUserId = userState?.id?.ifBlank { "guest" } ?: "guest",
+            onDismiss = { editingSplitGroup = null },
+            onSave = { updated ->
+                viewModel.updateSharedSplit(updated)
+                editingSplitGroup = null
+            },
+            onOpenSettleDialog = {
+                val pending = groupSplits.filter { it.status.equals("PENDING", ignoreCase = true) }
+                if (pending.isNotEmpty()) {
+                    pendingSettleSplitGroup = Pair(targetSplit.title, pending)
+                }
+                editingSplitGroup = null
+            },
+            onDelete = {
+                viewModel.deleteSharedSplit(targetSplit.id)
+                editingSplitGroup = null
             }
         )
     }
@@ -499,13 +531,13 @@ fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltView
                         scope.launch {
                             val allSplits = viewModel.sharedSplits.first()
                             val targetSplit = allSplits.firstOrNull { it.id == realId }
-                            val groupSplits = if (targetSplit?.groupId != null) {
-                                allSplits.filter { it.groupId == targetSplit.groupId && it.status.equals("PENDING", ignoreCase = true) }
-                            } else {
-                                listOfNotNull(targetSplit?.takeIf { it.status.equals("PENDING", ignoreCase = true) })
-                            }
-                            if (groupSplits.isNotEmpty()) {
-                                pendingSettleSplitGroup = Pair(targetSplit?.title ?: item.title, groupSplits)
+                            if (targetSplit != null) {
+                                val groupSplits = if (targetSplit.groupId != null) {
+                                    allSplits.filter { it.groupId == targetSplit.groupId }
+                                } else {
+                                    listOf(targetSplit)
+                                }
+                                editingSplitGroup = Pair(targetSplit, groupSplits)
                             }
                         }
                     } else {
@@ -953,8 +985,13 @@ fun TransactionList(
                         val icon = Utils.getItemIcon(item)
                         val isCreditOwe = item.type == "Owed to You" || item.type == "You Owe"
                         val isSplit = item.type == "Split" || item.uuid.startsWith("sp_")
-                        val isOwedToMe = item.type == "Income" || item.type == "Owed to You" || item.type == "Credit" ||
-                            (isSplit && !item.note.orEmpty().contains("(you owe)"))
+                        val isOwedToMe = when {
+                            item.type == "Income" || item.type == "Credit" -> true
+                            item.type == "You Owe" || item.type == "Owe" -> false
+                            item.type == "Owed to You" -> !item.note.orEmpty().contains("(you owe)")
+                            isSplit -> !item.note.orEmpty().contains("(you owe)")
+                            else -> false
+                        }
                         val isIncomeLike = isOwedToMe
                         val isSettled = item.note?.contains("[SETTLED]") == true
                         val badge = when {
@@ -1049,12 +1086,14 @@ fun TransactionItem(
                     ) {
                         Text(
                             text = badgeText,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = when (badgeText) {
                                 "Split" -> Color(0xFF6366F1)
                                 else -> Color(0xFFF59E0B)
                             },
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                         )
                     }
@@ -1071,43 +1110,47 @@ fun TransactionItem(
                 )
             }
             Spacer(modifier = Modifier.height(2.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ExpenseTextView(
-                    text = date,
-                    fontSize = 13.sp,
-                    color = LightGrey,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (showSettleUp && onSettleUp != null) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF10B981))
-                            .clickable { onSettleUp() }
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = "Settle Up",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                    }
+            ExpenseTextView(
+                text = date,
+                fontSize = 13.sp,
+                color = LightGrey,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.Center
+        ) {
+            ExpenseTextView(
+                text = amount,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Medium,
+                color = color,
+                maxLines = 1
+            )
+            if (showSettleUp && onSettleUp != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Box(
+                    modifier = Modifier
+                        .wrapContentWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF10B981))
+                        .clickable { onSettleUp() }
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = "Settle Up",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
-        Spacer(modifier = Modifier.width(8.dp))
-        ExpenseTextView(
-            text = amount,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Medium,
-            color = color,
-            maxLines = 1
-        )
     }
 }
 

@@ -15,7 +15,7 @@
   <a href="https://developer.android.com/training/data-storage/room"><img src="https://img.shields.io/badge/Room%20DB-v3%20(Offline--First)-3DDC84?style=for-the-badge&logo=sqlite&logoColor=white" alt="Room Database"/></a>
   <a href="https://supabase.com/"><img src="https://img.shields.io/badge/Supabase%20Auth-3.0.0-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white" alt="Supabase"/></a>
   <a href="https://developer.android.com/training/dependency-injection/hilt-android"><img src="https://img.shields.io/badge/Dagger%20Hilt-2.51-F44336?style=for-the-badge&logo=dagger&logoColor=white" alt="Dagger Hilt"/></a>
-  <a href="https://developer.android.com/about/versions/14"><img src="https://img.shields.io/badge/Release-v1.5.6%20(Build%2025)-004D40?style=for-the-badge&logo=android&logoColor=white" alt="Release v1.5.6"/></a>
+  <a href="https://developer.android.com/about/versions/14"><img src="https://img.shields.io/badge/Release-v1.5.7%20(Build%2026)-004D40?style=for-the-badge&logo=android&logoColor=white" alt="Release v1.5.7"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="License"/></a>
 </p>
 
@@ -42,7 +42,12 @@
 
 ## ✨ Key Features 
 
-### 1. 💸 Expense & Income Tracking + Split Bill, Universal Shared Ledger & Dedicated Credit/Owe (v1.5.6)
+### 1. 💸 Expense & Income Tracking + Split Bill, Universal Shared Ledger & Dedicated Credit/Owe (v1.5.7)
+- **Responsive Statistics Tabs & Single Scrollable Feed (v1.5.7):** Replaced the Statistics screen body with a single scrollable `LazyColumn` featuring weighted single-line tabs (`Expenses`, `Income`, `Credit / Owe` with `maxLines = 1, softWrap = false`), a compact `200.dp` chart height, and separated `Top Expenses`, `Top Income`, `Top Credit`, and `Top Owe` lists so content never wraps vertically or gets cut off on smaller/scaled screens.
+- **Full Split Edit/Details & Two-Option Settlement in Statistics (v1.5.7):** Tapping any Split row in `Statistics → Credit / Owe` (or Home / See All) opens `SplitDetailsEditDialog` for editing/inspection, while tapping **Settle Up** opens the two-option **Settle All / Custom** dialog updating Total Balance, Credit/Owe totals, and Supabase sync.
+- **Two-Way Cross-Phone Sync for Credit / Owe & Split Bill (v1.5.7):** Normalized contact lookup (`email` case-insensitively and `phone_number` by last 10 digits regardless of `+91` or discoverability toggle), batch profile creator display-name resolution, and automatic `ON_RESUME` cloud pull so both creator and counterparty see flipped perspective obligations (`Owed to You` ↔ `You Owe`), real sender names, and mutual **Settle Up** state synchronization across devices.
+- **Home Recent Transactions Settle Up Layout Fix (v1.5.7):** Positioned the green **Settle Up** pill directly beneath the transaction amount in the right-hand column with `maxLines = 1, softWrap = false`, preventing button text distortion (`S / e / tt / le / U / p`) and title truncation (`"..."`) on narrow screens.
+- **Stale & Duplicate Notification Replay Prevention (v1.5.7):** Added a strict 2-minute freshness window (`sbn.postTime`) and persisted SHA-256 fingerprint deduplication (`SharedPreferences`, 24-hour retention) in `VaultaNotificationListenerService` alongside auto-detect toggle verification so old notifications never batch-replay when reopening Vaulta or reconnecting the listener.
 - **Profile Screen Top Header & Identity Card Alignment (v1.5.6):** Resolved visual overlap in `ProfileScreen` by structuring the curved top header with `statusBarsPadding()`, `56.dp` action bar, and `16.dp` lower spacing. The user identity card sits cleanly underneath with zero clipping and zero dead space.
 - **Outgoing UPI Debit Payee Extraction (v1.5.6):** Advanced debit payee extraction parses explicit payee phrases, slash-delimited bank UPI strings (`UPI/P2M/<ref>/<PAYEE>`), and VPA usernames (`rahul.sharma@okaxis` → `Rahul Sharma`). Completely filters out noise placeholders (`UPI Transfer`, `IMPS`, `Ref`, pure reference digits) to format titles cleanly as `Paid to <Recipient Name>`.
 - **Targeted Settle Up Action Visibility (v1.5.6):** Inline **Settle Up** buttons are kept prominent on unsettled items in the **Home Recent Transactions** feed, while the **Transactions & History (`See All`)** view remains clean and focused on history, allowing users to tap items to inspect, edit, or settle.

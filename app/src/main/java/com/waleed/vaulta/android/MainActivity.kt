@@ -37,6 +37,8 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var expenseRepository: com.waleed.vaulta.android.data.repository.ExpenseRepository
 
+    private var lastResumeSyncAt: Long = 0L
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { _ ->
@@ -54,6 +56,7 @@ class MainActivity : ComponentActivity() {
 
         // Trigger cloud sync and reinstall restoration on app launch if authenticated
         if (authRepository.isLoggedIn()) {
+            lastResumeSyncAt = System.currentTimeMillis()
             CoroutineScope(Dispatchers.IO).launch {
                 expenseRepository.syncUserTransactions()
             }
@@ -87,6 +90,17 @@ class MainActivity : ComponentActivity() {
                         isPrivacyPolicyAccepted = authRepository.isPrivacyPolicyAccepted()
                     )
                 }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val now = System.currentTimeMillis()
+        if (authRepository.isLoggedIn() && (now - lastResumeSyncAt) > 5_000L) {
+            lastResumeSyncAt = now
+            CoroutineScope(Dispatchers.IO).launch {
+                expenseRepository.syncUserTransactions()
             }
         }
     }

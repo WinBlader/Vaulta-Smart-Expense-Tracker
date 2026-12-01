@@ -124,8 +124,37 @@ fun TransactionListScreen(
     var showExportDialog by remember { mutableStateOf(false) }
     var editingCreditOwe by remember { mutableStateOf<com.waleed.vaulta.android.data.model.CreditOweEntity?>(null) }
     var pendingSettleSplitGroup by remember { mutableStateOf<Pair<String, List<com.waleed.vaulta.android.data.model.SharedSplitEntity>>?>(null) }
+    var editingSplitGroup by remember { mutableStateOf<Pair<com.waleed.vaulta.android.data.model.SharedSplitEntity, List<com.waleed.vaulta.android.data.model.SharedSplitEntity>>?>(null) }
 
     val scope = rememberCoroutineScope()
+    val currentUser by viewModel.currentUser.collectAsState()
+    val currentUserId = currentUser?.id ?: ""
+    val currentUserEmail = currentUser?.email ?: ""
+    val currentUserPhone = currentUser?.phoneNumber ?: ""
+
+    editingSplitGroup?.let { (targetSplit, groupSplits) ->
+        com.waleed.vaulta.android.feature.home.SplitDetailsEditDialog(
+            targetSplit = targetSplit,
+            groupSplits = groupSplits,
+            currentUserId = currentUserId,
+            onDismiss = { editingSplitGroup = null },
+            onSave = { updated ->
+                viewModel.updateSharedSplit(updated)
+                editingSplitGroup = null
+            },
+            onOpenSettleDialog = {
+                val pending = groupSplits.filter { it.status.equals("PENDING", ignoreCase = true) }
+                if (pending.isNotEmpty()) {
+                    pendingSettleSplitGroup = Pair(targetSplit.title, pending)
+                }
+                editingSplitGroup = null
+            },
+            onDelete = {
+                viewModel.deleteSharedSplit(targetSplit.id)
+                editingSplitGroup = null
+            }
+        )
+    }
 
     pendingSettleSplitGroup?.let { (splitTitle, groupSplits) ->
         com.waleed.vaulta.android.feature.home.SplitSettleUpDialog(
@@ -524,11 +553,6 @@ fun TransactionListScreen(
             }
         }
     }
-
-    val currentUser by viewModel.currentUser.collectAsState()
-    val currentUserId = currentUser?.id ?: ""
-    val currentUserEmail = currentUser?.email ?: ""
-    val currentUserPhone = currentUser?.phoneNumber ?: ""
 
     Scaffold(
         topBar = {
@@ -1379,13 +1403,13 @@ fun TransactionListScreen(
                                                         val realId = item.uuid.removePrefix("sp_")
                                                         val allSplits = uiState.sharedSplits
                                                         val targetSplit = allSplits.firstOrNull { it.id == realId }
-                                                        val groupSplits = if (targetSplit?.groupId != null) {
-                                                            allSplits.filter { it.groupId == targetSplit.groupId && it.status.equals("PENDING", ignoreCase = true) }
-                                                        } else {
-                                                            listOfNotNull(targetSplit?.takeIf { it.status.equals("PENDING", ignoreCase = true) })
-                                                        }
-                                                        if (groupSplits.isNotEmpty()) {
-                                                            pendingSettleSplitGroup = Pair(targetSplit?.title ?: item.title, groupSplits)
+                                                        if (targetSplit != null) {
+                                                            val groupSplits = if (targetSplit.groupId != null) {
+                                                                allSplits.filter { it.groupId == targetSplit.groupId }
+                                                            } else {
+                                                                listOf(targetSplit)
+                                                            }
+                                                            editingSplitGroup = Pair(targetSplit, groupSplits)
                                                         } else {
                                                             selectedItemForReceipt = item
                                                         }

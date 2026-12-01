@@ -60,10 +60,40 @@ class VaultaNotificationListenerService : NotificationListenerService() {
         const val CHANNEL_ID = "vaulta_autodetect_channel"
         const val CHANNEL_NAME = "Vaulta Auto-Detect"
         const val CHANNEL_DESC = "Confirms transactions automatically logged from bank and payment alerts"
+        private const val PREFS_DEDUP = "vaulta_notification_dedup_prefs"
+        private val dedupLock = Any()
         private var notificationCounter = 2000
 
         @Volatile
         var isServiceConnected: Boolean = false
+    }
+
+    private fun isFingerprintProcessedAndRecord(fingerprint: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        synchronized(dedupLock) {
+            val prefs = applicationContext.getSharedPreferences(PREFS_DEDUP, Context.MODE_PRIVATE)
+            val allEntries = prefs.all
+            val editor = prefs.edit()
+            var hasPruning = false
+
+            for ((key, value) in allEntries) {
+                val ts = value as? Long ?: continue
+                if (nowMs - ts > NotificationReplayGuard.DEDUP_RETENTION_MS) {
+                    editor.remove(key)
+                    hasPruning = true
+                }
+            }
+
+            if (prefs.contains(fingerprint)) {
+                val recordedAt = prefs.getLong(fingerprint, 0L)
+                if (nowMs - recordedAt <= NotificationReplayGuard.DEDUP_RETENTION_MS) {
+                    if (hasPruning) editor.apply()
+                    return true
+                }
+            }
+
+            editor.putLong(fingerprint, nowMs).apply()
+            return false
+        }
     }
 
     override fun onCreate() {
@@ -123,6 +153,14 @@ class VaultaNotificationListenerService : NotificationListenerService() {
 
         if (sbn == null) return
         if (sbn.packageName == packageName) return
+
+        // 0. Strict Freshness Window: ignore delayed/active status-bar notifications older than 2 minutes
+        val postedAt = sbn.postTime
+        val nowMs = System.currentTimeMillis()
+        if (!NotificationReplayGuard.isFreshNotification(postedAt, nowMs)) {
+            Log.d(TAG, "Notification ignored: stale postTime (age=${nowMs - postedAt}ms) from pkg=${sbn.packageName}")
+            return
+        }
 
         val notification = sbn.notification ?: return
         val extras = notification.extras ?: return
@@ -207,10 +245,31 @@ class VaultaNotificationListenerService : NotificationListenerService() {
                     return@launch
                 }
 
+                // Persisted deduplication across service restarts and app launches
+                val rawContent = "$title|$text|${bigText ?: ""}|${textLines ?: ""}"
+                val fingerprint = NotificationReplayGuard.buildFingerprint(
+                    packageName = sbn.packageName,
+                    normalizedAmount = parsed.amount,
+                    type = parsed.type,
+                    postTime = postedAt,
+                    rawContent = rawContent,
+                    sbnKey = sbn.key ?: ""
+                )
+                if (isFingerprintProcessedAndRecord(fingerprint, System.currentTimeMillis())) {
+                    Log.d(TAG, "Persisted duplicate notification suppressed: $fingerprint")
+                    return@launch
+                }
+
                 // Deduplicate simultaneous SMS + Push alerts for the same transaction
                 val merchantKey = parsed.rawMerchant ?: parsed.title
                 if (TransactionDeduplicator.isDuplicate(parsed.amount, parsed.type, merchantKey, parsed.timestamp)) {
                     Log.d(TAG, "Duplicate transaction suppressed: ${parsed.amount} ${parsed.type} ($merchantKey)")
+                    return@launch
+                }
+
+                // Re-verify Auto-Detect toggle state right before inserting
+                if (!NotificationAccessHelper.isAutoDetectEnabled(this@VaultaNotificationListenerService, userKey)) {
+                    Log.d(TAG, "Notification aborted: auto-detect disabled for userKey=$userKey")
                     return@launch
                 }
 

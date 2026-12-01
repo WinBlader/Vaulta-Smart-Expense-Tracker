@@ -1048,15 +1048,16 @@ class SupabaseAuthService @Inject constructor(
                 } catch (_: Exception) {}
             }
 
-            // 2. Direct lookup fallback against profiles
+            // 2. Direct lookup fallback against profiles (works regardless of is_searchable)
             try {
                 val profile = if (cleanQuery.contains("@")) {
                     client.from("profiles").select {
                         filter {
-                            eq("email", cleanQuery.lowercase())
+                            ilike("email", cleanQuery.lowercase())
                         }
                     }.decodeList<ProfileDto>().firstOrNull()
                 } else if (last10.length == 10) {
+                    val splitPattern = "%${last10.substring(0, 5)}%${last10.substring(5)}%"
                     client.from("profiles").select {
                         filter {
                             or {
@@ -1064,6 +1065,7 @@ class SupabaseAuthService @Inject constructor(
                                 eq("phone_number", "+91$last10")
                                 eq("phone_number", "+91 $last10")
                                 like("phone_number", "%$last10")
+                                ilike("phone_number", splitPattern)
                             }
                         }
                     }.decodeList<ProfileDto>().firstOrNull()
@@ -1073,7 +1075,11 @@ class SupabaseAuthService @Inject constructor(
                     return@withContext com.waleed.vaulta.android.data.model.ContactLookupResult(
                         found = true,
                         userId = profile.id,
-                        displayName = profile.displayName ?: profile.fullName ?: "Vaulta User"
+                        displayName = profile.displayName?.ifBlank { null }
+                            ?: profile.fullName?.ifBlank { null }
+                            ?: profile.username?.ifBlank { null }
+                            ?: profile.email?.substringBefore("@")
+                            ?: "Vaulta User"
                     )
                 }
             } catch (_: Exception) {}
@@ -1096,6 +1102,40 @@ class SupabaseAuthService @Inject constructor(
         } catch (e: Exception) {
             Log.w(TAG, "Notice during contact lookup for '$cleanQuery': ${e.message}")
             com.waleed.vaulta.android.data.model.ContactLookupResult(found = false)
+        }
+    }
+
+    /**
+     * Batch-resolves user display names from public.profiles by user IDs.
+     */
+    suspend fun fetchDisplayNamesByIds(userIds: List<String>): Map<String, String> = withContext(Dispatchers.IO) {
+        val cleanIds = userIds.map { it.trim() }.filter { it.isNotBlank() && it != "guest" }.distinct()
+        if (cleanIds.isEmpty() || !SupabaseClientProvider.isConfigured() || !sessionManager.isLoggedIn()) {
+            return@withContext emptyMap()
+        }
+        try {
+            ensureSessionInitialized()
+            val profiles = client.from("profiles").select {
+                filter {
+                    isIn("id", cleanIds)
+                }
+            }.decodeList<ProfileDto>()
+
+            val map = mutableMapOf<String, String>()
+            for (p in profiles) {
+                val uid = p.id?.trim() ?: continue
+                val name = p.displayName?.trim()?.takeIf { it.isNotBlank() && it != "..." }
+                    ?: p.fullName?.trim()?.takeIf { it.isNotBlank() && it != "..." }
+                    ?: p.username?.trim()?.takeIf { it.isNotBlank() && it != "..." }
+                    ?: p.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                if (!name.isNullOrBlank()) {
+                    map[uid] = name
+                }
+            }
+            map
+        } catch (e: Exception) {
+            Log.w(TAG, "Notice batch resolving profile names: ${e.message}")
+            emptyMap()
         }
     }
 

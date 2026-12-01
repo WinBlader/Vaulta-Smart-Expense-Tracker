@@ -90,8 +90,12 @@ object NotificationAccessHelper {
      */
     fun isAutoDetectEnabled(context: Context, userKey: String = "guest"): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getBoolean(KEY_IS_AUTO_DETECT_PREFIX + userKey, false) ||
-                prefs.getBoolean(KEY_IS_AUTO_DETECT_GLOBAL, false)
+        val userSpecificKey = KEY_IS_AUTO_DETECT_PREFIX + userKey
+        return if (prefs.contains(userSpecificKey)) {
+            prefs.getBoolean(userSpecificKey, false)
+        } else {
+            prefs.getBoolean(KEY_IS_AUTO_DETECT_GLOBAL, false)
+        }
     }
 
     /**

@@ -270,3 +270,278 @@ fun SplitSettleUpDialog(
         }
     }
 }
+
+/**
+ * Interactive Split Bill Details & Edit Dialog.
+ * Allows editing split bill title, share amount, participant name, and notes,
+ * viewing group participant statuses, or launching the two-option Settle Up modal.
+ */
+@Composable
+fun SplitDetailsEditDialog(
+    targetSplit: SharedSplitEntity,
+    groupSplits: List<SharedSplitEntity>,
+    currentUserId: String,
+    onDismiss: () -> Unit,
+    onSave: (SharedSplitEntity) -> Unit,
+    onOpenSettleDialog: () -> Unit,
+    onDelete: (() -> Unit)? = null
+) {
+    val currentCurrency = CurrencyManager.selectedCurrency.collectAsState().value
+    val isCreator = targetSplit.creatorId == currentUserId || targetSplit.creatorId.isBlank()
+    val isPending = targetSplit.status.equals("PENDING", ignoreCase = true)
+
+    var titleInput by remember(targetSplit) { mutableStateOf(targetSplit.title) }
+    var shareInput by remember(targetSplit) {
+        mutableStateOf(
+            if (targetSplit.splitAmount % 1.0 == 0.0) targetSplit.splitAmount.toLong().toString()
+            else targetSplit.splitAmount.toString()
+        )
+    }
+    var personInput by remember(targetSplit) {
+        mutableStateOf(if (isCreator) targetSplit.counterpartyName else targetSplit.creatorName)
+    }
+    var notesInput by remember(targetSplit) { mutableStateOf(targetSplit.notes ?: "") }
+
+    val parsedShare = shareInput.toDoubleOrNull() ?: 0.0
+    val isValid = titleInput.isNotBlank() && parsedShare > 0.0 && personInput.isNotBlank()
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .wrapContentHeight()
+                .padding(vertical = 16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isCreator) "Edit Split Bill" else "Split Bill Details",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Total Bill: ${Utils.formatCurrency(targetSplit.totalAmount, currentCurrency)} • ${Utils.formatDateToHumanReadableForm(targetSplit.timestamp)}",
+                            fontSize = 12.sp,
+                            color = LightGrey
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                if (isPending) Color(0xFFF59E0B).copy(alpha = 0.16f)
+                                else Color(0xFF10B981).copy(alpha = 0.16f)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = if (isPending) "PENDING" else "SETTLED",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isPending) Color(0xFFF59E0B) else Color(0xFF10B981)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                OutlinedTextField(
+                    value = titleInput,
+                    onValueChange = { if (isCreator) titleInput = it },
+                    readOnly = !isCreator,
+                    label = { Text("Bill / Event Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = personInput,
+                    onValueChange = { if (isCreator) personInput = it },
+                    readOnly = !isCreator,
+                    label = { Text(if (isCreator) "Member Name" else "Created By") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = shareInput,
+                    onValueChange = { newText ->
+                        if (isCreator && newText.all { c -> c.isDigit() || c == '.' }) {
+                            shareInput = newText
+                        }
+                    },
+                    readOnly = !isCreator,
+                    label = { Text("Share Amount (${currentCurrency.symbol})") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = notesInput,
+                    onValueChange = { if (isCreator) notesInput = it },
+                    readOnly = !isCreator,
+                    label = { Text("Notes (Optional)") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                if (groupSplits.size > 1) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Group Members (${groupSplits.size})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LightGrey
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 110.dp)
+                    ) {
+                        itemsIndexed(groupSplits) { _, member ->
+                            val memberPending = member.status.equals("PENDING", ignoreCase = true)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = member.counterpartyName,
+                                    fontSize = 12.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${Utils.formatCurrency(member.splitAmount, currentCurrency)} • ${if (memberPending) "Pending" else "Settled"}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (memberPending) Color(0xFFF59E0B) else Color(0xFF10B981)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                if (isPending) {
+                    Button(
+                        onClick = {
+                            onOpenSettleDialog()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = "Settle Up",
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    if (isCreator) {
+                        Button(
+                            onClick = {
+                                if (isValid) {
+                                    onSave(
+                                        targetSplit.copy(
+                                            title = titleInput.trim(),
+                                            splitAmount = parsedShare,
+                                            counterpartyName = personInput.trim(),
+                                            notes = notesInput.trim().ifBlank { null }
+                                        )
+                                    )
+                                }
+                            },
+                            enabled = isValid,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B)),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = "Save",
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    } else if (onDelete != null) {
+                        OutlinedButton(
+                            onClick = onDelete,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = "Remove",
+                                color = Color(0xFFEF4444),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

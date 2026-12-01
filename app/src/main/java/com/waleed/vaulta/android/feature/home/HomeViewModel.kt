@@ -244,6 +244,18 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun updateSharedSplit(split: com.waleed.vaulta.android.data.model.SharedSplitEntity) {
+        viewModelScope.launch {
+            expenseRepository.updateSharedSplit(split)
+        }
+    }
+
+    fun syncData() {
+        viewModelScope.launch {
+            expenseRepository.syncUserTransactions()
+        }
+    }
+
     fun deleteExpense(expense: ExpenseEntity) {
         viewModelScope.launch {
             val success = expenseRepository.deleteExpense(expense)

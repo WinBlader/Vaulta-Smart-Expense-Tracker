@@ -1,7 +1,43 @@
 package com.waleed.vaulta.android.data.notification
 
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Pure freshness and deterministic fingerprint helpers to prevent delayed or active status-bar
+ * notifications from replaying in a batch when NotificationListenerService reconnects or Vaulta opens.
+ */
+object NotificationReplayGuard {
+    const val MAX_NOTIFICATION_AGE_MS: Long = 120_000L // 2 minutes
+    const val DEDUP_RETENTION_MS: Long = 24L * 60L * 60L * 1000L // 24 hours
+
+    fun isFreshNotification(postTime: Long, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (postTime <= 0L) return false
+        val ageMs = nowMs - postTime
+        return ageMs <= MAX_NOTIFICATION_AGE_MS
+    }
+
+    fun buildFingerprint(
+        packageName: String,
+        normalizedAmount: Double,
+        type: String,
+        postTime: Long,
+        rawContent: String,
+        sbnKey: String
+    ): String {
+        val minuteBucket = postTime / 60_000L
+        val amtStr = String.format(Locale.US, "%.2f", normalizedAmount)
+        val contentHash = sha256Hex(rawContent.trim())
+        val rawFingerprint = "${packageName.trim()}|$amtStr|${type.trim().uppercase(Locale.US)}|$minuteBucket|$contentHash|${sbnKey.trim()}"
+        return sha256Hex(rawFingerprint)
+    }
+
+    private fun sha256Hex(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+}
 
 data class ParsedTransaction(
     val title: String,

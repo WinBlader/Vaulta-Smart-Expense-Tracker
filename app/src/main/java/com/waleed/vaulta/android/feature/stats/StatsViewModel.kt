@@ -156,6 +156,18 @@ class StatsViewModel @Inject constructor(
         }
     }
 
+    fun updateSharedSplit(split: com.waleed.vaulta.android.data.model.SharedSplitEntity) {
+        viewModelScope.launch {
+            expenseRepository.updateSharedSplit(split)
+        }
+    }
+
+    fun syncData() {
+        viewModelScope.launch {
+            expenseRepository.syncUserTransactions()
+        }
+    }
+
     fun settleCreditOwe(id: String) {
         viewModelScope.launch {
             expenseRepository.settleCreditOwe(id)

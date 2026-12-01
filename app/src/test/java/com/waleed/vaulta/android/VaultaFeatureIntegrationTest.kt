@@ -862,4 +862,46 @@ class VaultaFeatureIntegrationTest {
         assertTrue("Total balance should remain positive", totalBalance > 0.0)
         assertEquals(44390.0, totalBalance, 0.001)
     }
+
+    @Test
+    fun testNotificationReplayGuardFreshnessAndFingerprint() {
+        val guard = com.waleed.vaulta.android.data.notification.NotificationReplayGuard
+        val now = 1_764_500_000_000L
+
+        // 30s old -> fresh
+        assertTrue(guard.isFreshNotification(now - 30_000L, now))
+        // Exactly 2 minutes old -> fresh boundary
+        assertTrue(guard.isFreshNotification(now - 120_000L, now))
+        // 15 minutes old (stale notification re-emitted on app open / listener reconnect) -> rejected
+        assertFalse(guard.isFreshNotification(now - 15 * 60_000L, now))
+        assertFalse(guard.isFreshNotification(0L, now))
+
+        val fp1 = guard.buildFingerprint(
+            packageName = "com.google.android.apps.messaging",
+            normalizedAmount = 60.0,
+            type = "Expense",
+            postTime = now,
+            rawContent = "HDFC|Paid Rs.60.00 to Chai Point",
+            sbnKey = "0|msg|123"
+        )
+        val fp1Replay = guard.buildFingerprint(
+            packageName = "com.google.android.apps.messaging",
+            normalizedAmount = 60.0,
+            type = "Expense",
+            postTime = now,
+            rawContent = "HDFC|Paid Rs.60.00 to Chai Point",
+            sbnKey = "0|msg|123"
+        )
+        val fpDifferentTx = guard.buildFingerprint(
+            packageName = "com.google.android.apps.messaging",
+            normalizedAmount = 120.0,
+            type = "Expense",
+            postTime = now + 180_000L,
+            rawContent = "HDFC|Paid Rs.120.00 to Swiggy",
+            sbnKey = "0|msg|123"
+        )
+
+        assertEquals("Identical replay must produce identical fingerprint", fp1, fp1Replay)
+        assertTrue("Different amount/content/minute must produce distinct fingerprint", fp1 != fpDifferentTx)
+    }
 }

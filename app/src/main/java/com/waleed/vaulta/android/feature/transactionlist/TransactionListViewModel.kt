@@ -295,6 +295,12 @@ class TransactionListViewModel @Inject constructor(
         }
     }
 
+    fun updateSharedSplit(split: com.waleed.vaulta.android.data.model.SharedSplitEntity) {
+        viewModelScope.launch {
+            expenseRepository.updateSharedSplit(split)
+        }
+    }
+
     fun settleCreditOwe(id: String) {
         viewModelScope.launch {
             val success = expenseRepository.settleCreditOwe(id)

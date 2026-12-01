@@ -15,10 +15,11 @@ interface CreditOweDao {
         SELECT * FROM credit_owe 
         WHERE user_id = :userId 
            OR counterparty_id = :userId 
-           OR (:contact != '' AND counterparty_contact = :contact)
+           OR (:email != '' AND LOWER(counterparty_contact) = LOWER(:email))
+           OR (:phoneLast10 != '' AND (counterparty_contact = :phoneLast10 OR counterparty_contact LIKE '%' || :phoneLast10))
         ORDER BY created_at DESC
     """)
-    fun getCreditOweForUser(userId: String, contact: String): Flow<List<CreditOweEntity>>
+    fun getCreditOweForUser(userId: String, email: String, phoneLast10: String = ""): Flow<List<CreditOweEntity>>
 
     @Query("SELECT * FROM credit_owe WHERE user_id = :userId ORDER BY created_at DESC")
     suspend fun getCreditOweCreatedByUser(userId: String): List<CreditOweEntity>

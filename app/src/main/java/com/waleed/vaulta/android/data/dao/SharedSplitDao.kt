@@ -19,10 +19,14 @@ interface SharedSplitDao {
         SELECT * FROM shared_splits 
         WHERE creatorId = :userKey 
            OR counterpartyId = :userKey 
-           OR (:contact != '' AND (creatorContact = :contact OR counterpartyContact = :contact))
+           OR (:email != '' AND (LOWER(creatorContact) = LOWER(:email) OR LOWER(counterpartyContact) = LOWER(:email)))
+           OR (:phoneLast10 != '' AND (
+               creatorContact = :phoneLast10 OR creatorContact LIKE '%' || :phoneLast10 OR
+               counterpartyContact = :phoneLast10 OR counterpartyContact LIKE '%' || :phoneLast10
+           ))
         ORDER BY timestamp DESC
     """)
-    fun getSharedSplitsForUser(userKey: String, contact: String = ""): Flow<List<SharedSplitEntity>>
+    fun getSharedSplitsForUser(userKey: String, email: String = "", phoneLast10: String = ""): Flow<List<SharedSplitEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSharedSplit(split: SharedSplitEntity)

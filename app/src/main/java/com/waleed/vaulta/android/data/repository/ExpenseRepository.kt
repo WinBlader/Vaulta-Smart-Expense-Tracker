@@ -86,6 +86,66 @@ class ExpenseRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context? = null
 ) : ExpenseRepository {
 
+    private val creatorNameCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val creatorPrefs by lazy {
+        context?.getSharedPreferences("vaulta_creator_names", Context.MODE_PRIVATE)
+    }
+
+    private fun extractLast10Digits(phone: String?): String {
+        val digits = phone?.filter { it.isDigit() } ?: ""
+        return if (digits.length >= 10) digits.takeLast(10) else ""
+    }
+
+    private fun normalizeContactForSync(raw: String?): String? {
+        val trimmed = raw?.trim() ?: return null
+        if (trimmed.isBlank() || trimmed.contains("*")) return null
+        if (trimmed.contains("@")) return trimmed.lowercase(java.util.Locale.US)
+        val digits = trimmed.filter { it.isDigit() }
+        return when {
+            digits.length >= 10 -> digits.takeLast(10)
+            digits.isNotBlank() -> digits
+            else -> trimmed
+        }
+    }
+
+    private fun cacheCreatorDisplayName(userId: String?, displayName: String?) {
+        val uid = userId?.trim()?.takeIf { it.isNotBlank() && it != "guest" } ?: return
+        val name = displayName?.trim()?.takeIf { it.isNotBlank() && it != "..." } ?: return
+        creatorNameCache[uid] = name
+        try {
+            creatorPrefs?.edit()?.putString("name_$uid", name)?.apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun getCachedCreatorName(userId: String?): String? {
+        val uid = userId?.trim()?.takeIf { it.isNotBlank() && it != "guest" } ?: return null
+        creatorNameCache[uid]?.let { return it }
+        val persisted = try {
+            creatorPrefs?.getString("name_$uid", null)
+        } catch (_: Exception) {
+            null
+        }
+        if (!persisted.isNullOrBlank() && persisted != "...") {
+            creatorNameCache[uid] = persisted
+            return persisted
+        }
+        return null
+    }
+
+    private fun resolveCreditOweCounterpartyTitle(
+        creatorId: String,
+        fallbackPersonName: String,
+        currentUserName: String
+    ): String {
+        val cached = getCachedCreatorName(creatorId)
+        if (!cached.isNullOrBlank()) return cached
+        val cleanRowName = fallbackPersonName.trim()
+        if (cleanRowName.isNotBlank() && cleanRowName != "..." && !cleanRowName.equals(currentUserName.trim(), ignoreCase = true)) {
+            return cleanRowName
+        }
+        return "Vaulta User"
+    }
+
     private suspend fun ensureAuthenticatedSession(): String? {
         if (!SupabaseClientProvider.isConfigured()) return null
         val client = SupabaseClientProvider.client
@@ -134,23 +194,34 @@ class ExpenseRepositoryImpl @Inject constructor(
     override fun getTopCreditOwe(): Flow<List<ExpenseEntity>> {
         return sessionManager.currentUser.flatMapLatest { user ->
             val userKey = sessionManager.getCurrentUserKey()
-            val fallbackEmail = user?.email ?: ""
-            val userPhone = user?.phoneNumber ?: ""
+            val fallbackEmail = user?.email?.trim() ?: ""
+            val userPhone = user?.phoneNumber?.trim() ?: ""
+            val userPhoneLast10 = extractLast10Digits(userPhone)
+            val currentUserName = user?.name ?: ""
 
             kotlinx.coroutines.flow.combine(
-                creditOweDao.getCreditOweForUser(userKey, fallbackEmail),
-                sharedSplitDao.getSharedSplitsForUser(userKey, fallbackEmail)
+                creditOweDao.getCreditOweForUser(userKey, fallbackEmail, userPhoneLast10),
+                sharedSplitDao.getSharedSplitsForUser(userKey, fallbackEmail, userPhoneLast10)
             ) { creditOwes, sharedSplits ->
+                for (ss in sharedSplits) {
+                    cacheCreatorDisplayName(ss.creatorId, ss.creatorName)
+                }
                 val list = mutableListOf<ExpenseEntity>()
 
                 for (co in creditOwes) {
                     if (co.status.equals("PENDING", ignoreCase = true)) {
-                        val isCreator = co.userId == userKey
+                        val isCreator = co.userId == userKey ||
+                            (fallbackEmail.isNotBlank() && co.userId.equals(fallbackEmail, ignoreCase = true))
                         val isOwedToMe = if (isCreator) co.type.equals("CREDIT", ignoreCase = true) else !co.type.equals("CREDIT", ignoreCase = true)
+                        val titleName = if (isCreator) {
+                            co.personName.ifBlank { co.counterpartyContact ?: "Vaulta User" }
+                        } else {
+                            resolveCreditOweCounterpartyTitle(co.userId, co.personName, currentUserName)
+                        }
                         list.add(
                             ExpenseEntity(
                                 id = ("co_${co.id}".hashCode() and 0x7FFFFFFF),
-                                title = co.personName,
+                                title = titleName,
                                 amount = if (co.amount.isNaN()) 0.0 else co.amount.coerceAtLeast(0.0),
                                 date = Utils.formatDateToHumanReadableForm(co.createdAt),
                                 type = if (isOwedToMe) "Owed to You" else "You Owe",
@@ -164,10 +235,20 @@ class ExpenseRepositoryImpl @Inject constructor(
 
                 for (ss in sharedSplits) {
                     if (ss.status.equals("PENDING", ignoreCase = true)) {
+                        val creatorLast10 = extractLast10Digits(ss.creatorContact)
                         val isCreator = ss.creatorId == userKey ||
-                            (ss.creatorContact != null && (ss.creatorContact == fallbackEmail || ss.creatorContact == userPhone))
+                            (!ss.creatorContact.isNullOrBlank() && (
+                                ss.creatorContact.equals(fallbackEmail, ignoreCase = true) ||
+                                (userPhoneLast10.isNotBlank() && creatorLast10 == userPhoneLast10)
+                            ))
                         val isOwedToMe = if (isCreator) ss.direction == "OWED_TO_CREATOR" else ss.direction != "OWED_TO_CREATOR"
-                        val personName = if (isCreator) ss.counterpartyName else ss.creatorName
+                        val personName = if (isCreator) {
+                            ss.counterpartyName.ifBlank { ss.counterpartyContact ?: "Friend" }
+                        } else {
+                            ss.creatorName.takeIf { it.isNotBlank() && it != "..." }
+                                ?: getCachedCreatorName(ss.creatorId)
+                                ?: "Vaulta User"
+                        }
                         list.add(
                             ExpenseEntity(
                                 id = ("sp_${ss.id}".hashCode() and 0x7FFFFFFF),
@@ -191,26 +272,37 @@ class ExpenseRepositoryImpl @Inject constructor(
     override fun getUnifiedTransactions(): Flow<List<ExpenseEntity>> {
         return sessionManager.currentUser.flatMapLatest { user ->
             val userKey = sessionManager.getCurrentUserKey()
-            val fallbackEmail = user?.email ?: ""
-            val userPhone = user?.phoneNumber ?: ""
+            val fallbackEmail = user?.email?.trim() ?: ""
+            val userPhone = user?.phoneNumber?.trim() ?: ""
+            val userPhoneLast10 = extractLast10Digits(userPhone)
+            val currentUserName = user?.name ?: ""
 
             kotlinx.coroutines.flow.combine(
                 dao.getAllExpenseForUser(userKey, fallbackEmail),
-                creditOweDao.getCreditOweForUser(userKey, fallbackEmail),
-                sharedSplitDao.getSharedSplitsForUser(userKey, fallbackEmail)
+                creditOweDao.getCreditOweForUser(userKey, fallbackEmail, userPhoneLast10),
+                sharedSplitDao.getSharedSplitsForUser(userKey, fallbackEmail, userPhoneLast10)
             ) { expenses, creditOwes, sharedSplits ->
+                for (ss in sharedSplits) {
+                    cacheCreatorDisplayName(ss.creatorId, ss.creatorName)
+                }
                 val combined = mutableListOf<ExpenseEntity>()
                 combined.addAll(expenses)
 
                 for (co in creditOwes) {
-                    val isCreator = co.userId == userKey
+                    val isCreator = co.userId == userKey ||
+                        (fallbackEmail.isNotBlank() && co.userId.equals(fallbackEmail, ignoreCase = true))
                     val isOwedToMe = if (isCreator) co.type.equals("CREDIT", ignoreCase = true) else !co.type.equals("CREDIT", ignoreCase = true)
                     val isPending = co.status.equals("PENDING", ignoreCase = true)
                     val noteSuffix = if (isPending) "" else " [SETTLED]"
+                    val titleName = if (isCreator) {
+                        co.personName.ifBlank { co.counterpartyContact ?: "Vaulta User" }
+                    } else {
+                        resolveCreditOweCounterpartyTitle(co.userId, co.personName, currentUserName)
+                    }
                     combined.add(
                         ExpenseEntity(
                             id = ("co_${co.id}".hashCode() and 0x7FFFFFFF),
-                            title = co.personName,
+                            title = titleName,
                             amount = if (co.amount.isNaN()) 0.0 else co.amount.coerceAtLeast(0.0),
                             date = Utils.formatDateToHumanReadableForm(co.createdAt),
                             type = if (isOwedToMe) "Owed to You" else "You Owe",
@@ -222,10 +314,20 @@ class ExpenseRepositoryImpl @Inject constructor(
                 }
 
                 for (ss in sharedSplits) {
+                    val creatorLast10 = extractLast10Digits(ss.creatorContact)
                     val isCreator = ss.creatorId == userKey ||
-                        (ss.creatorContact != null && (ss.creatorContact == fallbackEmail || ss.creatorContact == userPhone))
+                        (!ss.creatorContact.isNullOrBlank() && (
+                            ss.creatorContact.equals(fallbackEmail, ignoreCase = true) ||
+                            (userPhoneLast10.isNotBlank() && creatorLast10 == userPhoneLast10)
+                        ))
                     val isOwedToMe = if (isCreator) ss.direction == "OWED_TO_CREATOR" else ss.direction != "OWED_TO_CREATOR"
-                    val personName = if (isCreator) ss.counterpartyName else ss.creatorName
+                    val personName = if (isCreator) {
+                        ss.counterpartyName.ifBlank { ss.counterpartyContact ?: "Friend" }
+                    } else {
+                        ss.creatorName.takeIf { it.isNotBlank() && it != "..." }
+                            ?: getCachedCreatorName(ss.creatorId)
+                            ?: "Vaulta User"
+                    }
                     val isPending = ss.status.equals("PENDING", ignoreCase = true)
                     val noteSuffix = if (isPending) "" else " [SETTLED]"
                     combined.add(
@@ -258,18 +360,20 @@ class ExpenseRepositoryImpl @Inject constructor(
     override fun getCreditOweExpenseByDate(): Flow<List<ExpenseSummary>> {
         return sessionManager.currentUser.flatMapLatest { user ->
             val userKey = sessionManager.getCurrentUserKey()
-            val fallbackEmail = user?.email ?: ""
-            val userPhone = user?.phoneNumber ?: ""
+            val fallbackEmail = user?.email?.trim() ?: ""
+            val userPhone = user?.phoneNumber?.trim() ?: ""
+            val userPhoneLast10 = extractLast10Digits(userPhone)
 
             kotlinx.coroutines.flow.combine(
-                creditOweDao.getCreditOweForUser(userKey, fallbackEmail),
-                sharedSplitDao.getSharedSplitsForUser(userKey, fallbackEmail)
+                creditOweDao.getCreditOweForUser(userKey, fallbackEmail, userPhoneLast10),
+                sharedSplitDao.getSharedSplitsForUser(userKey, fallbackEmail, userPhoneLast10)
             ) { creditOwes, sharedSplits ->
                 val summaries = mutableListOf<ExpenseSummary>()
 
                 for (co in creditOwes) {
                     if (co.status.equals("PENDING", ignoreCase = true)) {
-                        val isCreator = co.userId == userKey
+                        val isCreator = co.userId == userKey ||
+                            (fallbackEmail.isNotBlank() && co.userId.equals(fallbackEmail, ignoreCase = true))
                         val typeStr = if (isCreator) {
                             if (co.type.equals("CREDIT", ignoreCase = true)) "Owed to You" else "You Owe"
                         } else {
@@ -287,8 +391,12 @@ class ExpenseRepositoryImpl @Inject constructor(
 
                 for (ss in sharedSplits) {
                     if (ss.status.equals("PENDING", ignoreCase = true)) {
+                        val creatorLast10 = extractLast10Digits(ss.creatorContact)
                         val isCreator = ss.creatorId == userKey ||
-                            (ss.creatorContact != null && (ss.creatorContact == fallbackEmail || ss.creatorContact == userPhone))
+                            (!ss.creatorContact.isNullOrBlank() && (
+                                ss.creatorContact.equals(fallbackEmail, ignoreCase = true) ||
+                                (userPhoneLast10.isNotBlank() && creatorLast10 == userPhoneLast10)
+                            ))
                         val typeStr = if (isCreator) {
                             if (ss.direction == "OWED_TO_CREATOR") "Owed to You" else "You Owe"
                         } else {
@@ -639,10 +747,13 @@ class ExpenseRepositoryImpl @Inject constructor(
                 recomputeAndPersistBalance(effectiveUserId)
 
                 // 4d. Reinstall Hydration & Sync: Shared Splits & Universal Ledger
-                syncSharedSplitsInternal(effectiveUserId, authUid, fallbackEmail, currentUser?.phoneNumber ?: "")
+                val latestUser = sessionManager.currentUser.value
+                val latestEmail = latestUser?.email?.ifBlank { fallbackEmail } ?: fallbackEmail
+                val latestPhone = latestUser?.phoneNumber ?: ""
+                syncSharedSplitsInternal(effectiveUserId, authUid, latestEmail, latestPhone)
 
                 // 4e. Reinstall Hydration & Sync: Dedicated Credit / Owe Ledger
-                syncCreditOweInternal(effectiveUserId, authUid, fallbackEmail, currentUser?.phoneNumber ?: "")
+                syncCreditOweInternal(effectiveUserId, authUid, latestEmail, latestPhone)
             } catch (e: Exception) {
                 Log.e("VaultaCloudSync", "Failed during Supabase pull/push sync: ${e.message}", e)
                 context?.let { CloudSyncWorker.enqueue(it) }
@@ -851,16 +962,20 @@ class ExpenseRepositoryImpl @Inject constructor(
     override fun getAllSharedSplits(): Flow<List<SharedSplitEntity>> {
         return sessionManager.currentUser.flatMapLatest { user ->
             val userKey = sessionManager.getCurrentUserKey()
-            val contact = user?.email?.ifBlank { user.phoneNumber } ?: ""
-            sharedSplitDao.getSharedSplitsForUser(userKey, contact)
+            val email = user?.email?.trim() ?: ""
+            val phoneLast10 = extractLast10Digits(user?.phoneNumber)
+            sharedSplitDao.getSharedSplitsForUser(userKey, email, phoneLast10)
         }
     }
 
     override suspend fun insertSharedSplit(split: SharedSplitEntity): Boolean = withContext(Dispatchers.IO) {
         try {
-            sharedSplitDao.insertSharedSplit(split)
-            pushSharedSplitToCloud(split)
-            recomputeAndPersistBalance(split.creatorId)
+            val normalizedSplit = split.copy(
+                counterpartyContact = normalizeContactForSync(split.counterpartyContact) ?: split.counterpartyContact?.trim()?.ifBlank { null }
+            )
+            sharedSplitDao.insertSharedSplit(normalizedSplit)
+            pushSharedSplitToCloud(normalizedSplit)
+            recomputeAndPersistBalance()
             true
         } catch (e: Exception) {
             Log.e("VaultaCloudSync", "Error inserting shared split: ${e.message}", e)
@@ -870,12 +985,16 @@ class ExpenseRepositoryImpl @Inject constructor(
 
     override suspend fun insertSharedSplits(splits: List<SharedSplitEntity>): Boolean = withContext(Dispatchers.IO) {
         try {
-            sharedSplitDao.insertSharedSplits(splits)
-            for (split in splits) {
+            val normalizedSplits = splits.map { s ->
+                s.copy(
+                    counterpartyContact = normalizeContactForSync(s.counterpartyContact) ?: s.counterpartyContact?.trim()?.ifBlank { null }
+                )
+            }
+            sharedSplitDao.insertSharedSplits(normalizedSplits)
+            for (split in normalizedSplits) {
                 pushSharedSplitToCloud(split)
             }
-            val creatorKey = splits.firstOrNull()?.creatorId
-            recomputeAndPersistBalance(creatorKey)
+            recomputeAndPersistBalance()
             true
         } catch (e: Exception) {
             Log.e("VaultaCloudSync", "Error inserting shared splits: ${e.message}", e)
@@ -885,9 +1004,12 @@ class ExpenseRepositoryImpl @Inject constructor(
 
     override suspend fun updateSharedSplit(split: SharedSplitEntity): Boolean = withContext(Dispatchers.IO) {
         try {
-            sharedSplitDao.updateSharedSplit(split)
-            pushSharedSplitToCloud(split)
-            recomputeAndPersistBalance(split.creatorId)
+            val normalizedSplit = split.copy(
+                counterpartyContact = normalizeContactForSync(split.counterpartyContact) ?: split.counterpartyContact?.trim()?.ifBlank { null }
+            )
+            sharedSplitDao.updateSharedSplit(normalizedSplit)
+            pushSharedSplitToCloud(normalizedSplit)
+            recomputeAndPersistBalance()
             true
         } catch (e: Exception) {
             Log.e("VaultaCloudSync", "Error updating shared split: ${e.message}", e)
@@ -899,12 +1021,24 @@ class ExpenseRepositoryImpl @Inject constructor(
         try {
             sharedSplitDao.updateStatus(id, "SETTLED")
             val split = sharedSplitDao.getSharedSplitById(id)
-            if (split != null) {
-                pushSharedSplitToCloud(split)
-                recomputeAndPersistBalance(split.creatorId)
-            } else {
-                recomputeAndPersistBalance()
+            if (SupabaseClientProvider.isConfigured()) {
+                val authUid = ensureAuthenticatedSession()
+                if (!authUid.isNullOrBlank()) {
+                    try {
+                        SupabaseClientProvider.client.from("shared_splits").update(mapOf("status" to "SETTLED")) {
+                            filter {
+                                eq("id", id)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w("VaultaCloudSync", "Notice targeted status update on shared_splits, trying full push: ${e.message}")
+                        if (split != null) {
+                            pushSharedSplitToCloud(split)
+                        }
+                    }
+                }
             }
+            recomputeAndPersistBalance()
             true
         } catch (e: Exception) {
             Log.e("VaultaCloudSync", "Error settling shared split: ${e.message}", e)
@@ -914,7 +1048,6 @@ class ExpenseRepositoryImpl @Inject constructor(
 
     override suspend fun deleteSharedSplit(id: String): Boolean = withContext(Dispatchers.IO) {
         try {
-            val existingSplit = sharedSplitDao.getSharedSplitById(id)
             sharedSplitDao.deleteSharedSplitById(id)
             if (SupabaseClientProvider.isConfigured()) {
                 val authUid = ensureAuthenticatedSession()
@@ -930,7 +1063,7 @@ class ExpenseRepositoryImpl @Inject constructor(
                     }
                 }
             }
-            recomputeAndPersistBalance(existingSplit?.creatorId)
+            recomputeAndPersistBalance()
             true
         } catch (e: Exception) {
             Log.e("VaultaCloudSync", "Error deleting shared split: ${e.message}", e)
@@ -958,8 +1091,9 @@ class ExpenseRepositoryImpl @Inject constructor(
             val client = SupabaseClientProvider.client
             val digits = phone.filter { it.isDigit() }
             val last10 = if (digits.length >= 10) digits.takeLast(10) else ""
+            val cleanEmail = email.trim().lowercase()
 
-            // 1. Fetch remote splits involving this user
+            // 1. Fetch remote splits involving this user (as creator, counterparty, or contact match)
             val remoteSplits = client.from("shared_splits").select {
                 filter {
                     or {
@@ -968,8 +1102,8 @@ class ExpenseRepositoryImpl @Inject constructor(
                             eq("creator_id", userKey)
                         }
                         eq("counterparty_id", authUid)
-                        if (email.isNotBlank()) {
-                            eq("counterparty_contact", email.trim().lowercase())
+                        if (cleanEmail.isNotBlank()) {
+                            ilike("counterparty_contact", cleanEmail)
                         }
                         if (phone.isNotBlank()) {
                             eq("counterparty_contact", phone.trim())
@@ -978,18 +1112,21 @@ class ExpenseRepositoryImpl @Inject constructor(
                             eq("counterparty_contact", last10)
                             eq("counterparty_contact", "+91$last10")
                             eq("counterparty_contact", "+91 $last10")
+                            ilike("counterparty_contact", "%$last10")
                         }
                     }
                 }
             }.decodeList<SharedSplitDto>()
 
             for (remote in remoteSplits) {
+                cacheCreatorDisplayName(remote.creatorId, remote.creatorName)
+
                 // If counterparty_contact matched our email or phone, but counterparty_id wasn't set, claim it
                 val remoteDigits = remote.counterpartyContact?.filter { it.isDigit() } ?: ""
                 val remoteLast10 = if (remoteDigits.length >= 10) remoteDigits.takeLast(10) else ""
-                val phoneMatches = (phone.isNotBlank() && remote.counterpartyContact == phone) ||
+                val phoneMatches = (phone.isNotBlank() && remote.counterpartyContact == phone.trim()) ||
                         (last10.length == 10 && remoteLast10 == last10)
-                val emailMatches = email.isNotBlank() && remote.counterpartyContact.equals(email, ignoreCase = true)
+                val emailMatches = cleanEmail.isNotBlank() && remote.counterpartyContact.equals(cleanEmail, ignoreCase = true)
                 val shouldClaimCounterparty = remote.counterpartyId.isNullOrBlank() && (phoneMatches || emailMatches)
 
                 val effectiveCounterpartyId = if (shouldClaimCounterparty) authUid else remote.counterpartyId
@@ -1026,11 +1163,14 @@ class ExpenseRepositoryImpl @Inject constructor(
                 }
             }
 
-            // 2. Push any local splits created by this user that are not on cloud or need sync
+            // 2. Push any local splits created by this user that are missing remotely or still need counterparty linking
             val localCreated = sharedSplitDao.getSplitsCreatedByUser(userKey)
             for (local in localCreated) {
-                val existsRemote = remoteSplits.any { it.id == local.id }
-                if (!existsRemote) {
+                val remoteMatch = remoteSplits.firstOrNull { it.id == local.id }
+                val needsLink = remoteMatch != null &&
+                    remoteMatch.counterpartyId.isNullOrBlank() &&
+                    !local.counterpartyContact.isNullOrBlank()
+                if (remoteMatch == null || needsLink) {
                     pushSharedSplitToCloud(local)
                 }
             }
@@ -1056,15 +1196,25 @@ class ExpenseRepositoryImpl @Inject constructor(
         val authUid = ensureAuthenticatedSession() ?: return
         try {
             var counterpartyId = split.counterpartyId
-            val contact = split.counterpartyContact?.trim()
-            if (counterpartyId.isNullOrBlank() && !contact.isNullOrBlank()) {
-                val lookup = lookupVaultaContact(contact)
+            val normalizedContact = normalizeContactForSync(split.counterpartyContact)
+            val contactToLookup = split.counterpartyContact?.trim()
+            if (counterpartyId.isNullOrBlank() && !contactToLookup.isNullOrBlank()) {
+                val lookup = lookupVaultaContact(contactToLookup)
                 if (lookup.found && !lookup.userId.isNullOrBlank()) {
                     counterpartyId = lookup.userId
-                    val updatedEntity = split.copy(counterpartyId = counterpartyId)
+                    val updatedEntity = split.copy(
+                        counterpartyId = counterpartyId,
+                        counterpartyContact = normalizedContact ?: contactToLookup
+                    )
                     sharedSplitDao.updateSharedSplit(updatedEntity)
                 }
             }
+
+            val resolvedCreatorName = split.creatorName.trim()
+                .takeIf { it.isNotBlank() && it != "..." }
+                ?: sessionManager.currentUser.value?.name?.trim()?.takeIf { it.isNotBlank() && it != "..." }
+                ?: sessionManager.currentUser.value?.email?.substringBefore("@")
+                ?: "Vaulta User"
 
             val client = SupabaseClientProvider.client
             val dto = SharedSplitDto(
@@ -1074,11 +1224,11 @@ class ExpenseRepositoryImpl @Inject constructor(
                 totalAmount = split.totalAmount,
                 splitAmount = split.splitAmount,
                 creatorId = if (split.creatorId == "guest" || split.creatorId.isBlank()) authUid else split.creatorId,
-                creatorName = split.creatorName,
+                creatorName = resolvedCreatorName,
                 creatorContact = split.creatorContact,
                 counterpartyId = counterpartyId,
                 counterpartyName = split.counterpartyName,
-                counterpartyContact = split.counterpartyContact,
+                counterpartyContact = normalizedContact ?: split.counterpartyContact,
                 direction = split.direction,
                 status = split.status,
                 timestamp = split.timestamp,
@@ -1098,8 +1248,9 @@ class ExpenseRepositoryImpl @Inject constructor(
     override fun getAllCreditOwe(): Flow<List<com.waleed.vaulta.android.data.model.CreditOweEntity>> {
         return sessionManager.currentUser.flatMapLatest { user ->
             val userKey = sessionManager.getCurrentUserKey()
-            val contact = user?.email?.ifBlank { user.phoneNumber } ?: ""
-            creditOweDao.getCreditOweForUser(userKey, contact)
+            val email = user?.email?.trim() ?: ""
+            val phoneLast10 = extractLast10Digits(user?.phoneNumber)
+            creditOweDao.getCreditOweForUser(userKey, email, phoneLast10)
         }
     }
 
@@ -1109,9 +1260,12 @@ class ExpenseRepositoryImpl @Inject constructor(
 
     override suspend fun insertCreditOwe(entry: com.waleed.vaulta.android.data.model.CreditOweEntity): Boolean = withContext(Dispatchers.IO) {
         try {
-            creditOweDao.insertCreditOwe(entry)
-            pushCreditOweToCloud(entry)
-            recomputeAndPersistBalance(entry.userId)
+            val normalizedEntry = entry.copy(
+                counterpartyContact = normalizeContactForSync(entry.counterpartyContact) ?: entry.counterpartyContact?.trim()?.ifBlank { null }
+            )
+            creditOweDao.insertCreditOwe(normalizedEntry)
+            pushCreditOweToCloud(normalizedEntry)
+            recomputeAndPersistBalance()
             true
         } catch (e: Exception) {
             Log.e("VaultaCloudSync", "Error inserting credit_owe: ${e.message}", e)
@@ -1121,9 +1275,12 @@ class ExpenseRepositoryImpl @Inject constructor(
 
     override suspend fun updateCreditOwe(entry: com.waleed.vaulta.android.data.model.CreditOweEntity): Boolean = withContext(Dispatchers.IO) {
         try {
-            creditOweDao.updateCreditOwe(entry)
-            pushCreditOweToCloud(entry)
-            recomputeAndPersistBalance(entry.userId)
+            val normalizedEntry = entry.copy(
+                counterpartyContact = normalizeContactForSync(entry.counterpartyContact) ?: entry.counterpartyContact?.trim()?.ifBlank { null }
+            )
+            creditOweDao.updateCreditOwe(normalizedEntry)
+            pushCreditOweToCloud(normalizedEntry)
+            recomputeAndPersistBalance()
             true
         } catch (e: Exception) {
             Log.e("VaultaCloudSync", "Error updating credit_owe: ${e.message}", e)
@@ -1136,10 +1293,13 @@ class ExpenseRepositoryImpl @Inject constructor(
             val now = System.currentTimeMillis()
             creditOweDao.updateStatus(id, "SETTLED", now)
             if (SupabaseClientProvider.isConfigured()) {
-                val client = SupabaseClientProvider.client
-                client.from("credit_owe").update(mapOf("status" to "SETTLED", "settled_at" to now)) {
-                    filter {
-                        eq("id", id)
+                val authUid = ensureAuthenticatedSession()
+                if (!authUid.isNullOrBlank()) {
+                    val client = SupabaseClientProvider.client
+                    client.from("credit_owe").update(mapOf("status" to "SETTLED", "settled_at" to now)) {
+                        filter {
+                            eq("id", id)
+                        }
                     }
                 }
             }
@@ -1155,10 +1315,13 @@ class ExpenseRepositoryImpl @Inject constructor(
         try {
             creditOweDao.deleteCreditOweById(id)
             if (SupabaseClientProvider.isConfigured()) {
-                val client = SupabaseClientProvider.client
-                client.from("credit_owe").delete {
-                    filter {
-                        eq("id", id)
+                val authUid = ensureAuthenticatedSession()
+                if (!authUid.isNullOrBlank()) {
+                    val client = SupabaseClientProvider.client
+                    client.from("credit_owe").delete {
+                        filter {
+                            eq("id", id)
+                        }
                     }
                 }
             }
@@ -1190,6 +1353,7 @@ class ExpenseRepositoryImpl @Inject constructor(
             val client = SupabaseClientProvider.client
             val digits = phone.filter { it.isDigit() }
             val last10 = if (digits.length >= 10) digits.takeLast(10) else ""
+            val cleanEmail = email.trim().lowercase()
 
             val remoteEntries = client.from("credit_owe").select {
                 filter {
@@ -1199,8 +1363,8 @@ class ExpenseRepositoryImpl @Inject constructor(
                             eq("user_id", userKey)
                         }
                         eq("counterparty_id", authUid)
-                        if (email.isNotBlank()) {
-                            eq("counterparty_contact", email.trim().lowercase())
+                        if (cleanEmail.isNotBlank()) {
+                            ilike("counterparty_contact", cleanEmail)
                         }
                         if (phone.isNotBlank()) {
                             eq("counterparty_contact", phone.trim())
@@ -1209,17 +1373,30 @@ class ExpenseRepositoryImpl @Inject constructor(
                             eq("counterparty_contact", last10)
                             eq("counterparty_contact", "+91$last10")
                             eq("counterparty_contact", "+91 $last10")
+                            ilike("counterparty_contact", "%$last10")
                         }
                     }
                 }
             }.decodeList<com.waleed.vaulta.android.data.model.CreditOweDto>()
 
+            // Resolve creator display names for any rows created by another user so counterparty sees who created them
+            val foreignCreatorIds = remoteEntries
+                .map { it.userId.trim() }
+                .filter { it.isNotBlank() && it != authUid && it != userKey }
+                .distinct()
+            if (foreignCreatorIds.isNotEmpty()) {
+                val resolvedNames = supabaseAuthService.fetchDisplayNamesByIds(foreignCreatorIds)
+                for ((uid, name) in resolvedNames) {
+                    cacheCreatorDisplayName(uid, name)
+                }
+            }
+
             for (remote in remoteEntries) {
                 val remoteDigits = remote.counterpartyContact?.filter { it.isDigit() } ?: ""
                 val remoteLast10 = if (remoteDigits.length >= 10) remoteDigits.takeLast(10) else ""
-                val phoneMatches = (phone.isNotBlank() && remote.counterpartyContact == phone) ||
+                val phoneMatches = (phone.isNotBlank() && remote.counterpartyContact == phone.trim()) ||
                         (last10.length == 10 && remoteLast10 == last10)
-                val emailMatches = email.isNotBlank() && remote.counterpartyContact.equals(email, ignoreCase = true)
+                val emailMatches = cleanEmail.isNotBlank() && remote.counterpartyContact.equals(cleanEmail, ignoreCase = true)
                 val shouldClaimCounterparty = remote.counterpartyId.isNullOrBlank() && (phoneMatches || emailMatches)
 
                 val effectiveCounterpartyId = if (shouldClaimCounterparty) authUid else remote.counterpartyId
@@ -1254,8 +1431,11 @@ class ExpenseRepositoryImpl @Inject constructor(
 
             val localCreated = creditOweDao.getCreditOweCreatedByUser(userKey)
             for (local in localCreated) {
-                val existsRemote = remoteEntries.any { it.id == local.id }
-                if (!existsRemote) {
+                val remoteMatch = remoteEntries.firstOrNull { it.id == local.id }
+                val needsLink = remoteMatch != null &&
+                    remoteMatch.counterpartyId.isNullOrBlank() &&
+                    !local.counterpartyContact.isNullOrBlank()
+                if (remoteMatch == null || needsLink) {
                     pushCreditOweToCloud(local)
                 }
             }
@@ -1270,12 +1450,16 @@ class ExpenseRepositoryImpl @Inject constructor(
         val authUid = ensureAuthenticatedSession() ?: return
         try {
             var counterpartyId = entry.counterpartyId
-            val contact = entry.counterpartyContact?.trim()
-            if (counterpartyId.isNullOrBlank() && !contact.isNullOrBlank()) {
-                val lookup = lookupVaultaContact(contact)
+            val normalizedContact = normalizeContactForSync(entry.counterpartyContact)
+            val contactToLookup = entry.counterpartyContact?.trim()
+            if (counterpartyId.isNullOrBlank() && !contactToLookup.isNullOrBlank()) {
+                val lookup = lookupVaultaContact(contactToLookup)
                 if (lookup.found && !lookup.userId.isNullOrBlank()) {
                     counterpartyId = lookup.userId
-                    val updatedEntity = entry.copy(counterpartyId = counterpartyId)
+                    val updatedEntity = entry.copy(
+                        counterpartyId = counterpartyId,
+                        counterpartyContact = normalizedContact ?: contactToLookup
+                    )
                     creditOweDao.updateCreditOwe(updatedEntity)
                 }
             }
@@ -1286,7 +1470,7 @@ class ExpenseRepositoryImpl @Inject constructor(
                 userId = if (entry.userId == "guest" || entry.userId.isBlank()) authUid else entry.userId,
                 counterpartyId = counterpartyId,
                 personName = entry.personName,
-                counterpartyContact = entry.counterpartyContact,
+                counterpartyContact = normalizedContact ?: entry.counterpartyContact,
                 type = entry.type,
                 amount = entry.amount,
                 note = entry.note,
