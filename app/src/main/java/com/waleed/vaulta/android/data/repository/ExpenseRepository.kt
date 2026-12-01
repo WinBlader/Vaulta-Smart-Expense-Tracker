@@ -8,13 +8,23 @@ import com.waleed.vaulta.android.data.budget.BudgetManager
 import com.waleed.vaulta.android.data.dao.ExpenseDao
 import com.waleed.vaulta.android.data.dao.SharedSplitDao
 import com.waleed.vaulta.android.data.dao.UserBalanceDao
+import com.waleed.vaulta.android.data.model.CreditOweDto
 import com.waleed.vaulta.android.data.model.ExpenseEntity
 import com.waleed.vaulta.android.data.model.ExpenseSummary
+import com.waleed.vaulta.android.data.model.LegacyCreditOweDto
+import com.waleed.vaulta.android.data.model.LegacySharedSplitDto
 import com.waleed.vaulta.android.data.model.ProfileDto
 import com.waleed.vaulta.android.data.model.RemoteTransactionDto
 import com.waleed.vaulta.android.data.model.SharedSplitDto
 import com.waleed.vaulta.android.data.model.SharedSplitEntity
 import com.waleed.vaulta.android.data.model.UserBalanceEntity
+import com.waleed.vaulta.android.data.model.toCreditOweEntity
+import com.waleed.vaulta.android.data.model.toDto
+import com.waleed.vaulta.android.data.model.toLegacyDto
+import com.waleed.vaulta.android.data.model.toSharedSplitEntity
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import com.waleed.vaulta.android.data.session.UserSessionManager
 import com.waleed.vaulta.android.data.sync.CloudSyncWorker
 import com.waleed.vaulta.android.utils.Utils
@@ -94,6 +104,21 @@ class ExpenseRepositoryImpl @Inject constructor(
     private fun extractLast10Digits(phone: String?): String {
         val digits = phone?.filter { it.isDigit() } ?: ""
         return if (digits.length >= 10) digits.takeLast(10) else ""
+    }
+
+    private val uuidRegex = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+    private fun isValidUuid(value: String?): Boolean {
+        val trimmed = value?.trim() ?: return false
+        return uuidRegex.matches(trimmed)
+    }
+
+    private fun isSchemaColumnMismatchError(e: Throwable): Boolean {
+        val msg = (e.message ?: "").lowercase()
+        return msg.contains("pgrst204") ||
+            msg.contains("42703") ||
+            msg.contains("could not find") ||
+            msg.contains("column") && msg.contains("does not exist")
     }
 
     private fun normalizeContactForSync(raw: String?): String? {
@@ -1019,21 +1044,39 @@ class ExpenseRepositoryImpl @Inject constructor(
 
     override suspend fun settleSharedSplit(id: String): Boolean = withContext(Dispatchers.IO) {
         try {
+            val now = System.currentTimeMillis()
             sharedSplitDao.updateStatus(id, "SETTLED")
             val split = sharedSplitDao.getSharedSplitById(id)
             if (SupabaseClientProvider.isConfigured()) {
                 val authUid = ensureAuthenticatedSession()
                 if (!authUid.isNullOrBlank()) {
                     try {
-                        SupabaseClientProvider.client.from("shared_splits").update(mapOf("status" to "SETTLED")) {
+                        val payload = buildJsonObject {
+                            put("is_settled", true)
+                            put("settled_at", now)
+                        }
+                        SupabaseClientProvider.client.from("shared_splits").update(payload) {
                             filter {
                                 eq("id", id)
                             }
                         }
                     } catch (e: Exception) {
-                        Log.w("VaultaCloudSync", "Notice targeted status update on shared_splits, trying full push: ${e.message}")
-                        if (split != null) {
-                            pushSharedSplitToCloud(split)
+                        if (isSchemaColumnMismatchError(e)) {
+                            try {
+                                val legacyPayload = buildJsonObject {
+                                    put("status", "SETTLED")
+                                }
+                                SupabaseClientProvider.client.from("shared_splits").update(legacyPayload) {
+                                    filter { eq("id", id) }
+                                }
+                            } catch (le: Exception) {
+                                Log.e("VaultaSync", "Failed legacy shared_splits settle update for $id: ${le.message}", le)
+                            }
+                        } else {
+                            Log.e("VaultaSync", "Error updating settled status on shared_splits $id, falling back to upsert: ${e.message}", e)
+                            if (split != null) {
+                                pushSharedSplitToCloud(split)
+                            }
                         }
                     }
                 }
@@ -1041,7 +1084,7 @@ class ExpenseRepositoryImpl @Inject constructor(
             recomputeAndPersistBalance()
             true
         } catch (e: Exception) {
-            Log.e("VaultaCloudSync", "Error settling shared split: ${e.message}", e)
+            Log.e("VaultaSync", "Error settling shared split $id: ${e.message}", e)
             false
         }
     }
@@ -1059,14 +1102,14 @@ class ExpenseRepositoryImpl @Inject constructor(
                             }
                         }
                     } catch (e: Exception) {
-                        Log.e("VaultaCloudSync", "Notice deleting remote shared split: ${e.message}", e)
+                        Log.e("VaultaSync", "Failed deleting remote shared split $id: ${e.message}", e)
                     }
                 }
             }
             recomputeAndPersistBalance()
             true
         } catch (e: Exception) {
-            Log.e("VaultaCloudSync", "Error deleting shared split: ${e.message}", e)
+            Log.e("VaultaSync", "Error deleting shared split $id: ${e.message}", e)
             false
         }
     }
@@ -1094,11 +1137,11 @@ class ExpenseRepositoryImpl @Inject constructor(
             val cleanEmail = email.trim().lowercase()
 
             // 1. Fetch remote splits involving this user (as creator, counterparty, or contact match)
-            val remoteSplits = client.from("shared_splits").select {
+            val remoteJsonRows = client.from("shared_splits").select {
                 filter {
                     or {
                         eq("creator_id", authUid)
-                        if (userKey != authUid) {
+                        if (userKey != authUid && isValidUuid(userKey)) {
                             eq("creator_id", userKey)
                         }
                         eq("counterparty_id", authUid)
@@ -1116,11 +1159,31 @@ class ExpenseRepositoryImpl @Inject constructor(
                         }
                     }
                 }
-            }.decodeList<SharedSplitDto>()
+            }.decodeList<JsonObject>()
+
+            val parsedRemote = remoteJsonRows.mapNotNull { it.toSharedSplitEntity() }
+
+            // Resolve creator display names from profiles for rows created by other users
+            val creatorIds = parsedRemote
+                .map { it.creatorId.trim() }
+                .filter { it.isNotBlank() && it != authUid && it != userKey }
+                .distinct()
+            val resolvedCreatorNames = if (creatorIds.isNotEmpty()) {
+                supabaseAuthService.fetchDisplayNamesByIds(creatorIds)
+            } else emptyMap()
+            for ((uid, name) in resolvedCreatorNames) {
+                cacheCreatorDisplayName(uid, name)
+            }
+
+            val remoteSplits = parsedRemote.map { split ->
+                val resolvedCreator = resolvedCreatorNames[split.creatorId]
+                    ?: getCachedCreatorName(split.creatorId)
+                    ?: split.creatorName
+                cacheCreatorDisplayName(split.creatorId, resolvedCreator)
+                split.copy(creatorName = resolvedCreator)
+            }
 
             for (remote in remoteSplits) {
-                cacheCreatorDisplayName(remote.creatorId, remote.creatorName)
-
                 // If counterparty_contact matched our email or phone, but counterparty_id wasn't set, claim it
                 val remoteDigits = remote.counterpartyContact?.filter { it.isDigit() } ?: ""
                 val remoteLast10 = if (remoteDigits.length >= 10) remoteDigits.takeLast(10) else ""
@@ -1131,51 +1194,44 @@ class ExpenseRepositoryImpl @Inject constructor(
 
                 val effectiveCounterpartyId = if (shouldClaimCounterparty) authUid else remote.counterpartyId
 
-                val entity = SharedSplitEntity(
-                    id = remote.id,
-                    groupId = remote.groupId,
-                    title = remote.title,
-                    totalAmount = remote.totalAmount,
-                    splitAmount = remote.splitAmount,
-                    creatorId = remote.creatorId,
-                    creatorName = remote.creatorName,
-                    creatorContact = remote.creatorContact,
-                    counterpartyId = effectiveCounterpartyId,
-                    counterpartyName = remote.counterpartyName,
-                    counterpartyContact = remote.counterpartyContact,
-                    direction = remote.direction,
-                    status = remote.status,
-                    timestamp = remote.timestamp,
-                    notes = remote.notes
-                )
+                val entity = remote.copy(counterpartyId = effectiveCounterpartyId)
                 sharedSplitDao.insertSharedSplit(entity)
 
                 if (shouldClaimCounterparty) {
                     try {
-                        client.from("shared_splits").update(mapOf("counterparty_id" to authUid)) {
+                        val claimPayload = buildJsonObject {
+                            put("counterparty_id", authUid)
+                        }
+                        client.from("shared_splits").update(claimPayload) {
                             filter {
                                 eq("id", remote.id)
                             }
                         }
                     } catch (e: Exception) {
-                        Log.e("VaultaCloudSync", "Notice updating counterparty_id: ${e.message}", e)
+                        Log.e("VaultaSync", "Failed claiming counterparty_id on shared_splits ${remote.id}: ${e.message}", e)
                     }
                 }
             }
 
-            // 2. Push any local splits created by this user that are missing remotely or still need counterparty linking
-            val localCreated = sharedSplitDao.getSplitsCreatedByUser(userKey)
+            // 2. Pending-sync retry: push any local splits missing remotely, needing link, or locally settled
+            val localCreated = (sharedSplitDao.getSplitsCreatedByUser(userKey) +
+                (if (authUid != userKey) sharedSplitDao.getSplitsCreatedByUser(authUid) else emptyList()))
+                .distinctBy { it.id }
+
             for (local in localCreated) {
                 val remoteMatch = remoteSplits.firstOrNull { it.id == local.id }
                 val needsLink = remoteMatch != null &&
                     remoteMatch.counterpartyId.isNullOrBlank() &&
                     !local.counterpartyContact.isNullOrBlank()
-                if (remoteMatch == null || needsLink) {
+                val needsSettlementPush = remoteMatch != null &&
+                    local.status.equals("SETTLED", ignoreCase = true) &&
+                    !remoteMatch.status.equals("SETTLED", ignoreCase = true)
+                if (remoteMatch == null || needsLink || needsSettlementPush) {
                     pushSharedSplitToCloud(local)
                 }
             }
         } catch (e: Exception) {
-            Log.e("VaultaCloudSync", "Notice syncing shared splits: ${e.message}", e)
+            Log.e("VaultaSync", "Failed syncing shared_splits: ${e.message}", e)
         }
     }
 
@@ -1193,15 +1249,19 @@ class ExpenseRepositoryImpl @Inject constructor(
 
     private suspend fun pushSharedSplitToCloud(split: SharedSplitEntity) {
         if (!SupabaseClientProvider.isConfigured()) return
-        val authUid = ensureAuthenticatedSession() ?: return
+        val authUid = ensureAuthenticatedSession()
+        if (authUid.isNullOrBlank()) {
+            Log.e("VaultaSync", "Cannot push shared_split ${split.id}: no active authenticated Supabase session")
+            return
+        }
         try {
-            var counterpartyId = split.counterpartyId
+            var counterpartyId = split.counterpartyId?.trim()?.takeIf { isValidUuid(it) }
             val normalizedContact = normalizeContactForSync(split.counterpartyContact)
             val contactToLookup = split.counterpartyContact?.trim()
-            if (counterpartyId.isNullOrBlank() && !contactToLookup.isNullOrBlank()) {
+            if (counterpartyId == null && !contactToLookup.isNullOrBlank()) {
                 val lookup = lookupVaultaContact(contactToLookup)
-                if (lookup.found && !lookup.userId.isNullOrBlank()) {
-                    counterpartyId = lookup.userId
+                if (lookup.found && isValidUuid(lookup.userId)) {
+                    counterpartyId = lookup.userId?.trim()
                     val updatedEntity = split.copy(
                         counterpartyId = counterpartyId,
                         counterpartyContact = normalizedContact ?: contactToLookup
@@ -1210,34 +1270,44 @@ class ExpenseRepositoryImpl @Inject constructor(
                 }
             }
 
+            val resolvedCreatorId = if (isValidUuid(split.creatorId)) split.creatorId.trim() else authUid
             val resolvedCreatorName = split.creatorName.trim()
                 .takeIf { it.isNotBlank() && it != "..." }
                 ?: sessionManager.currentUser.value?.name?.trim()?.takeIf { it.isNotBlank() && it != "..." }
                 ?: sessionManager.currentUser.value?.email?.substringBefore("@")
                 ?: "Vaulta User"
 
-            val client = SupabaseClientProvider.client
-            val dto = SharedSplitDto(
-                id = split.id,
-                groupId = split.groupId,
-                title = split.title,
-                totalAmount = split.totalAmount,
-                splitAmount = split.splitAmount,
-                creatorId = if (split.creatorId == "guest" || split.creatorId.isBlank()) authUid else split.creatorId,
+            val preparedSplit = split.copy(
+                creatorId = resolvedCreatorId,
                 creatorName = resolvedCreatorName,
-                creatorContact = split.creatorContact,
                 counterpartyId = counterpartyId,
-                counterpartyName = split.counterpartyName,
-                counterpartyContact = normalizedContact ?: split.counterpartyContact,
-                direction = split.direction,
-                status = split.status,
-                timestamp = split.timestamp,
-                notes = split.notes
+                counterpartyContact = normalizedContact ?: split.counterpartyContact?.trim()?.ifBlank { null }
             )
-            client.from("shared_splits").upsert(dto)
-            Log.d("VaultaCloudSync", "Successfully pushed shared split ${split.id} to Supabase")
+
+            val client = SupabaseClientProvider.client
+            try {
+                val primaryDto = preparedSplit.toDto(resolvedCreatorId = resolvedCreatorId)
+                client.from("shared_splits").upsert(primaryDto) {
+                    onConflict = "id"
+                }
+                Log.d("VaultaSync", "Successfully pushed shared_split ${split.id} to Supabase (primary schema)")
+            } catch (primaryErr: Exception) {
+                if (isSchemaColumnMismatchError(primaryErr)) {
+                    Log.w("VaultaSync", "Primary shared_splits upsert schema mismatch (${primaryErr.message}), retrying legacy schema")
+                    val legacyDto = preparedSplit.toLegacyDto(
+                        resolvedCreatorId = resolvedCreatorId,
+                        resolvedCreatorName = resolvedCreatorName
+                    )
+                    client.from("shared_splits").upsert(legacyDto) {
+                        onConflict = "id"
+                    }
+                    Log.d("VaultaSync", "Successfully pushed shared_split ${split.id} to Supabase (legacy schema)")
+                } else {
+                    Log.e("VaultaSync", "Failed pushing shared_split ${split.id} to Supabase: ${primaryErr.message}", primaryErr)
+                }
+            }
         } catch (e: Exception) {
-            Log.e("VaultaCloudSync", "Notice pushing shared split ${split.id}: ${e.message}", e)
+            Log.e("VaultaSync", "Error in pushSharedSplitToCloud ${split.id}: ${e.message}", e)
         }
     }
 
@@ -1268,7 +1338,7 @@ class ExpenseRepositoryImpl @Inject constructor(
             recomputeAndPersistBalance()
             true
         } catch (e: Exception) {
-            Log.e("VaultaCloudSync", "Error inserting credit_owe: ${e.message}", e)
+            Log.e("VaultaSync", "Error inserting credit_owe: ${e.message}", e)
             false
         }
     }
@@ -1283,7 +1353,7 @@ class ExpenseRepositoryImpl @Inject constructor(
             recomputeAndPersistBalance()
             true
         } catch (e: Exception) {
-            Log.e("VaultaCloudSync", "Error updating credit_owe: ${e.message}", e)
+            Log.e("VaultaSync", "Error updating credit_owe: ${e.message}", e)
             false
         }
     }
@@ -1292,13 +1362,39 @@ class ExpenseRepositoryImpl @Inject constructor(
         try {
             val now = System.currentTimeMillis()
             creditOweDao.updateStatus(id, "SETTLED", now)
+            val entry = creditOweDao.getCreditOweById(id)
             if (SupabaseClientProvider.isConfigured()) {
                 val authUid = ensureAuthenticatedSession()
                 if (!authUid.isNullOrBlank()) {
                     val client = SupabaseClientProvider.client
-                    client.from("credit_owe").update(mapOf("status" to "SETTLED", "settled_at" to now)) {
-                        filter {
-                            eq("id", id)
+                    try {
+                        val payload = buildJsonObject {
+                            put("is_settled", true)
+                            put("settled_at", now)
+                        }
+                        client.from("credit_owe").update(payload) {
+                            filter {
+                                eq("id", id)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        if (isSchemaColumnMismatchError(e)) {
+                            try {
+                                val legacyPayload = buildJsonObject {
+                                    put("status", "SETTLED")
+                                    put("settled_at", now)
+                                }
+                                client.from("credit_owe").update(legacyPayload) {
+                                    filter { eq("id", id) }
+                                }
+                            } catch (le: Exception) {
+                                Log.e("VaultaSync", "Failed legacy credit_owe settle update $id: ${le.message}", le)
+                            }
+                        } else {
+                            Log.e("VaultaSync", "Error updating settled status on credit_owe $id, falling back to upsert: ${e.message}", e)
+                            if (entry != null) {
+                                pushCreditOweToCloud(entry)
+                            }
                         }
                     }
                 }
@@ -1306,7 +1402,7 @@ class ExpenseRepositoryImpl @Inject constructor(
             recomputeAndPersistBalance()
             true
         } catch (e: Exception) {
-            Log.e("VaultaCloudSync", "Error settling credit_owe: ${e.message}", e)
+            Log.e("VaultaSync", "Error settling credit_owe $id: ${e.message}", e)
             false
         }
     }
@@ -1317,18 +1413,22 @@ class ExpenseRepositoryImpl @Inject constructor(
             if (SupabaseClientProvider.isConfigured()) {
                 val authUid = ensureAuthenticatedSession()
                 if (!authUid.isNullOrBlank()) {
-                    val client = SupabaseClientProvider.client
-                    client.from("credit_owe").delete {
-                        filter {
-                            eq("id", id)
+                    try {
+                        val client = SupabaseClientProvider.client
+                        client.from("credit_owe").delete {
+                            filter {
+                                eq("id", id)
+                            }
                         }
+                    } catch (e: Exception) {
+                        Log.e("VaultaSync", "Failed deleting remote credit_owe $id: ${e.message}", e)
                     }
                 }
             }
             recomputeAndPersistBalance()
             true
         } catch (e: Exception) {
-            Log.e("VaultaCloudSync", "Error deleting credit_owe: ${e.message}", e)
+            Log.e("VaultaSync", "Error deleting credit_owe $id: ${e.message}", e)
             false
         }
     }
@@ -1355,11 +1455,11 @@ class ExpenseRepositoryImpl @Inject constructor(
             val last10 = if (digits.length >= 10) digits.takeLast(10) else ""
             val cleanEmail = email.trim().lowercase()
 
-            val remoteEntries = client.from("credit_owe").select {
+            val remoteJsonRows = client.from("credit_owe").select {
                 filter {
                     or {
                         eq("user_id", authUid)
-                        if (userKey != authUid) {
+                        if (userKey != authUid && isValidUuid(userKey)) {
                             eq("user_id", userKey)
                         }
                         eq("counterparty_id", authUid)
@@ -1377,7 +1477,9 @@ class ExpenseRepositoryImpl @Inject constructor(
                         }
                     }
                 }
-            }.decodeList<com.waleed.vaulta.android.data.model.CreditOweDto>()
+            }.decodeList<JsonObject>()
+
+            val remoteEntries = remoteJsonRows.mapNotNull { it.toCreditOweEntity() }
 
             // Resolve creator display names for any rows created by another user so counterparty sees who created them
             val foreignCreatorIds = remoteEntries
@@ -1401,61 +1503,62 @@ class ExpenseRepositoryImpl @Inject constructor(
 
                 val effectiveCounterpartyId = if (shouldClaimCounterparty) authUid else remote.counterpartyId
 
-                val entity = com.waleed.vaulta.android.data.model.CreditOweEntity(
-                    id = remote.id,
-                    userId = remote.userId,
-                    counterpartyId = effectiveCounterpartyId,
-                    personName = remote.personName,
-                    counterpartyContact = remote.counterpartyContact,
-                    type = remote.type,
-                    amount = remote.amount,
-                    note = remote.note,
-                    status = remote.status,
-                    createdAt = remote.createdAt,
-                    settledAt = remote.settledAt
-                )
+                val entity = remote.copy(counterpartyId = effectiveCounterpartyId)
                 creditOweDao.insertCreditOwe(entity)
 
                 if (shouldClaimCounterparty) {
                     try {
-                        client.from("credit_owe").update(mapOf("counterparty_id" to authUid)) {
+                        val claimPayload = buildJsonObject {
+                            put("counterparty_id", authUid)
+                        }
+                        client.from("credit_owe").update(claimPayload) {
                             filter {
                                 eq("id", remote.id)
                             }
                         }
                     } catch (e: Exception) {
-                        Log.e("VaultaCloudSync", "Notice updating credit_owe counterparty_id: ${e.message}", e)
+                        Log.e("VaultaSync", "Failed claiming counterparty_id on credit_owe ${remote.id}: ${e.message}", e)
                     }
                 }
             }
 
-            val localCreated = creditOweDao.getCreditOweCreatedByUser(userKey)
+            val localCreated = (creditOweDao.getCreditOweCreatedByUser(userKey) +
+                (if (authUid != userKey) creditOweDao.getCreditOweCreatedByUser(authUid) else emptyList()))
+                .distinctBy { it.id }
+
             for (local in localCreated) {
                 val remoteMatch = remoteEntries.firstOrNull { it.id == local.id }
                 val needsLink = remoteMatch != null &&
                     remoteMatch.counterpartyId.isNullOrBlank() &&
                     !local.counterpartyContact.isNullOrBlank()
-                if (remoteMatch == null || needsLink) {
+                val needsSettlementPush = remoteMatch != null &&
+                    local.status.equals("SETTLED", ignoreCase = true) &&
+                    !remoteMatch.status.equals("SETTLED", ignoreCase = true)
+                if (remoteMatch == null || needsLink || needsSettlementPush) {
                     pushCreditOweToCloud(local)
                 }
             }
             recomputeAndPersistBalance(userKey)
         } catch (e: Exception) {
-            Log.e("VaultaCloudSync", "Notice syncing credit_owe: ${e.message}", e)
+            Log.e("VaultaSync", "Failed syncing credit_owe: ${e.message}", e)
         }
     }
 
     private suspend fun pushCreditOweToCloud(entry: com.waleed.vaulta.android.data.model.CreditOweEntity) {
         if (!SupabaseClientProvider.isConfigured()) return
-        val authUid = ensureAuthenticatedSession() ?: return
+        val authUid = ensureAuthenticatedSession()
+        if (authUid.isNullOrBlank()) {
+            Log.e("VaultaSync", "Cannot push credit_owe ${entry.id}: no active authenticated Supabase session")
+            return
+        }
         try {
-            var counterpartyId = entry.counterpartyId
+            var counterpartyId = entry.counterpartyId?.trim()?.takeIf { isValidUuid(it) }
             val normalizedContact = normalizeContactForSync(entry.counterpartyContact)
             val contactToLookup = entry.counterpartyContact?.trim()
-            if (counterpartyId.isNullOrBlank() && !contactToLookup.isNullOrBlank()) {
+            if (counterpartyId == null && !contactToLookup.isNullOrBlank()) {
                 val lookup = lookupVaultaContact(contactToLookup)
-                if (lookup.found && !lookup.userId.isNullOrBlank()) {
-                    counterpartyId = lookup.userId
+                if (lookup.found && isValidUuid(lookup.userId)) {
+                    counterpartyId = lookup.userId?.trim()
                     val updatedEntity = entry.copy(
                         counterpartyId = counterpartyId,
                         counterpartyContact = normalizedContact ?: contactToLookup
@@ -1464,24 +1567,34 @@ class ExpenseRepositoryImpl @Inject constructor(
                 }
             }
 
-            val client = SupabaseClientProvider.client
-            val dto = com.waleed.vaulta.android.data.model.CreditOweDto(
-                id = entry.id,
-                userId = if (entry.userId == "guest" || entry.userId.isBlank()) authUid else entry.userId,
+            val resolvedUserId = if (isValidUuid(entry.userId)) entry.userId.trim() else authUid
+            val preparedEntry = entry.copy(
+                userId = resolvedUserId,
                 counterpartyId = counterpartyId,
-                personName = entry.personName,
-                counterpartyContact = normalizedContact ?: entry.counterpartyContact,
-                type = entry.type,
-                amount = entry.amount,
-                note = entry.note,
-                status = entry.status,
-                createdAt = entry.createdAt,
-                settledAt = entry.settledAt
+                counterpartyContact = normalizedContact ?: entry.counterpartyContact?.trim()?.ifBlank { null }
             )
-            client.from("credit_owe").upsert(dto)
-            Log.d("VaultaCloudSync", "Successfully pushed credit_owe ${entry.id} to Supabase")
+
+            val client = SupabaseClientProvider.client
+            try {
+                val primaryDto = preparedEntry.toDto(resolvedUserId = resolvedUserId)
+                client.from("credit_owe").upsert(primaryDto) {
+                    onConflict = "id"
+                }
+                Log.d("VaultaSync", "Successfully pushed credit_owe ${entry.id} to Supabase (primary schema)")
+            } catch (primaryErr: Exception) {
+                if (isSchemaColumnMismatchError(primaryErr)) {
+                    Log.w("VaultaSync", "Primary credit_owe upsert schema mismatch (${primaryErr.message}), retrying legacy schema")
+                    val legacyDto = preparedEntry.toLegacyDto(resolvedUserId = resolvedUserId)
+                    client.from("credit_owe").upsert(legacyDto) {
+                        onConflict = "id"
+                    }
+                    Log.d("VaultaSync", "Successfully pushed credit_owe ${entry.id} to Supabase (legacy schema)")
+                } else {
+                    Log.e("VaultaSync", "Failed pushing credit_owe ${entry.id} to Supabase: ${primaryErr.message}", primaryErr)
+                }
+            }
         } catch (e: Exception) {
-            Log.e("VaultaCloudSync", "Notice pushing credit_owe ${entry.id}: ${e.message}", e)
+            Log.e("VaultaSync", "Error in pushCreditOweToCloud ${entry.id}: ${e.message}", e)
         }
     }
 }

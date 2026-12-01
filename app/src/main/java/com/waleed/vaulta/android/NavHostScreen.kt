@@ -39,6 +39,7 @@ import com.waleed.vaulta.android.feature.auth.RegisterScreen
 import com.waleed.vaulta.android.feature.budget.SpendsDashboardScreen
 import com.waleed.vaulta.android.feature.home.HomeScreen
 import com.waleed.vaulta.android.feature.profile.ProfileScreen
+import com.waleed.vaulta.android.feature.recap.MoneyRecapScreen
 import com.waleed.vaulta.android.feature.splash.SplashScreen
 import com.waleed.vaulta.android.feature.stats.StatsScreen
 import com.waleed.vaulta.android.feature.transactionlist.TransactionListScreen
@@ -117,6 +118,11 @@ fun NavHostScreen(
                 composable(route = "/stats") {
                     bottomBarVisibility = true
                     StatsScreen(navController)
+                }
+
+                composable(route = NavRouts.money_recap) {
+                    bottomBarVisibility = false
+                    MoneyRecapScreen(navController)
                 }
 
                 composable(route = NavRouts.spends_dashboard) {

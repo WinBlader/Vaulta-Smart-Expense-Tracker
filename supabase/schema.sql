@@ -214,3 +214,131 @@ DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
     AFTER INSERT ON auth.users
     FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+
+-- ==============================================================================
+-- 9. Dedicated Credit / Owe Ledger Table & Two-Way RLS Policies
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.credit_owe (
+    id TEXT PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    counterparty_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    person_name TEXT NOT NULL,
+    counterparty_contact TEXT,
+    amount DOUBLE PRECISION NOT NULL,
+    type TEXT NOT NULL,
+    note TEXT,
+    date BIGINT NOT NULL,
+    is_settled BOOLEAN NOT NULL DEFAULT FALSE,
+    settled_at BIGINT
+);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='credit_owe' AND column_name='date') THEN
+        ALTER TABLE public.credit_owe ADD COLUMN date BIGINT DEFAULT (extract(epoch from now()) * 1000)::bigint;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='credit_owe' AND column_name='is_settled') THEN
+        ALTER TABLE public.credit_owe ADD COLUMN is_settled BOOLEAN DEFAULT FALSE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='credit_owe' AND column_name='counterparty_contact') THEN
+        ALTER TABLE public.credit_owe ADD COLUMN counterparty_contact TEXT;
+    END IF;
+END $$;
+
+ALTER TABLE public.credit_owe ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Users can view involved credit_owe" ON public.credit_owe;
+CREATE POLICY "Users can view involved credit_owe"
+    ON public.credit_owe
+    FOR SELECT
+    USING (auth.uid() = user_id OR auth.uid() = counterparty_id);
+
+DROP POLICY IF EXISTS "Users can insert their own credit_owe" ON public.credit_owe;
+CREATE POLICY "Users can insert their own credit_owe"
+    ON public.credit_owe
+    FOR INSERT
+    WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Users can update involved credit_owe" ON public.credit_owe;
+CREATE POLICY "Users can update involved credit_owe"
+    ON public.credit_owe
+    FOR UPDATE
+    USING (auth.uid() = user_id OR auth.uid() = counterparty_id)
+    WITH CHECK (auth.uid() = user_id OR auth.uid() = counterparty_id);
+
+DROP POLICY IF EXISTS "Users can delete their own credit_owe" ON public.credit_owe;
+CREATE POLICY "Users can delete their own credit_owe"
+    ON public.credit_owe
+    FOR DELETE
+    USING (auth.uid() = user_id OR auth.uid() = counterparty_id);
+
+CREATE INDEX IF NOT EXISTS idx_credit_owe_user_id ON public.credit_owe(user_id);
+CREATE INDEX IF NOT EXISTS idx_credit_owe_counterparty_id ON public.credit_owe(counterparty_id);
+
+-- ==============================================================================
+-- 10. Group Split Bill Shared Ledger Table & Two-Way RLS Policies
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.shared_splits (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    total_amount DOUBLE PRECISION NOT NULL,
+    split_amount DOUBLE PRECISION NOT NULL,
+    creator_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    counterparty_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    participant_name TEXT NOT NULL,
+    counterparty_contact TEXT,
+    note TEXT,
+    date BIGINT NOT NULL,
+    is_settled BOOLEAN NOT NULL DEFAULT FALSE,
+    settled_at BIGINT
+);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='shared_splits' AND column_name='participant_name') THEN
+        ALTER TABLE public.shared_splits ADD COLUMN participant_name TEXT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='shared_splits' AND column_name='note') THEN
+        ALTER TABLE public.shared_splits ADD COLUMN note TEXT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='shared_splits' AND column_name='date') THEN
+        ALTER TABLE public.shared_splits ADD COLUMN date BIGINT DEFAULT (extract(epoch from now()) * 1000)::bigint;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='shared_splits' AND column_name='is_settled') THEN
+        ALTER TABLE public.shared_splits ADD COLUMN is_settled BOOLEAN DEFAULT FALSE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='shared_splits' AND column_name='settled_at') THEN
+        ALTER TABLE public.shared_splits ADD COLUMN settled_at BIGINT;
+    END IF;
+END $$;
+
+ALTER TABLE public.shared_splits ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Users can view involved shared_splits" ON public.shared_splits;
+CREATE POLICY "Users can view involved shared_splits"
+    ON public.shared_splits
+    FOR SELECT
+    USING (auth.uid() = creator_id OR auth.uid() = counterparty_id);
+
+DROP POLICY IF EXISTS "Creators can insert shared_splits" ON public.shared_splits;
+CREATE POLICY "Creators can insert shared_splits"
+    ON public.shared_splits
+    FOR INSERT
+    WITH CHECK (auth.uid() = creator_id);
+
+DROP POLICY IF EXISTS "Users can update involved shared_splits" ON public.shared_splits;
+CREATE POLICY "Users can update involved shared_splits"
+    ON public.shared_splits
+    FOR UPDATE
+    USING (auth.uid() = creator_id OR auth.uid() = counterparty_id)
+    WITH CHECK (auth.uid() = creator_id OR auth.uid() = counterparty_id);
+
+DROP POLICY IF EXISTS "Users can delete involved shared_splits" ON public.shared_splits;
+CREATE POLICY "Users can delete involved shared_splits"
+    ON public.shared_splits
+    FOR DELETE
+    USING (auth.uid() = creator_id OR auth.uid() = counterparty_id);
+
+CREATE INDEX IF NOT EXISTS idx_shared_splits_creator_id ON public.shared_splits(creator_id);
+CREATE INDEX IF NOT EXISTS idx_shared_splits_counterparty_id ON public.shared_splits(counterparty_id);

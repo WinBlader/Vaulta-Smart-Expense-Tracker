@@ -15,7 +15,7 @@
   <a href="https://developer.android.com/training/data-storage/room"><img src="https://img.shields.io/badge/Room%20DB-v3%20(Offline--First)-3DDC84?style=for-the-badge&logo=sqlite&logoColor=white" alt="Room Database"/></a>
   <a href="https://supabase.com/"><img src="https://img.shields.io/badge/Supabase%20Auth-3.0.0-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white" alt="Supabase"/></a>
   <a href="https://developer.android.com/training/dependency-injection/hilt-android"><img src="https://img.shields.io/badge/Dagger%20Hilt-2.51-F44336?style=for-the-badge&logo=dagger&logoColor=white" alt="Dagger Hilt"/></a>
-  <a href="https://developer.android.com/about/versions/14"><img src="https://img.shields.io/badge/Release-v1.5.7%20(Build%2026)-004D40?style=for-the-badge&logo=android&logoColor=white" alt="Release v1.5.7"/></a>
+  <a href="https://developer.android.com/about/versions/14"><img src="https://img.shields.io/badge/Release-v1.5.8%20(Build%2027)-004D40?style=for-the-badge&logo=android&logoColor=white" alt="Release v1.5.8"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="License"/></a>
 </p>
 
@@ -42,7 +42,9 @@
 
 ## ✨ Key Features 
 
-### 1. 💸 Expense & Income Tracking + Split Bill, Universal Shared Ledger & Dedicated Credit/Owe (v1.5.7)
+### 1. 💸 Expense & Income Tracking + Split Bill, Universal Shared Ledger & Dedicated Credit/Owe (v1.5.8)
+- **Supabase `credit_owe` & `shared_splits` Schema Alignment & Cloud Sync Fix (v1.5.8):** Aligned serialized DTOs strictly to Postgres columns (`date`, `is_settled`, `settled_at`, `participant_name`, `note`), added schema-resilient parsing, explicit `VaultaSync` diagnostics, and pending-sync retry on launch/resume so linked users immediately see two-way obligations and settlements across devices. Updated `supabase/schema.sql` and `supabase_schema.sql` with idempotent tables and two-way RLS policies.
+- **Monthly & Yearly Vaulta Money Recap ("Vaulta Wrapped") (v1.5.8):** Added a non-intrusive **✨ Money Recap** pill in `StatisticsScreen` launching a full-screen, dark-themed 6-slide Spotify-style interactive `HorizontalPager` story deck with Monthly/Yearly toggle, segmented 5-second auto-advance progress bars (pause on hold, tap left/right), Cashflow & Savings count-up, Top Spending Category, Peak Spend Day & Biggest Splurge, Most Frequent Payee, Split & Credit/Owe Squad metrics, dynamic Money Persona badges, **Privacy Mode (`••••` amount masking)**, and PNG Recap Card sharing via `FileProvider`.
 - **Responsive Statistics Tabs & Single Scrollable Feed (v1.5.7):** Replaced the Statistics screen body with a single scrollable `LazyColumn` featuring weighted single-line tabs (`Expenses`, `Income`, `Credit / Owe` with `maxLines = 1, softWrap = false`), a compact `200.dp` chart height, and separated `Top Expenses`, `Top Income`, `Top Credit`, and `Top Owe` lists so content never wraps vertically or gets cut off on smaller/scaled screens.
 - **Full Split Edit/Details & Two-Option Settlement in Statistics (v1.5.7):** Tapping any Split row in `Statistics → Credit / Owe` (or Home / See All) opens `SplitDetailsEditDialog` for editing/inspection, while tapping **Settle Up** opens the two-option **Settle All / Custom** dialog updating Total Balance, Credit/Owe totals, and Supabase sync.
 - **Two-Way Cross-Phone Sync for Credit / Owe & Split Bill (v1.5.7):** Normalized contact lookup (`email` case-insensitively and `phone_number` by last 10 digits regardless of `+91` or discoverability toggle), batch profile creator display-name resolution, and automatic `ON_RESUME` cloud pull so both creator and counterparty see flipped perspective obligations (`Owed to You` ↔ `You Owe`), real sender names, and mutual **Settle Up** state synchronization across devices.

@@ -12,6 +12,7 @@ object NavRouts {
     const val add_exp = "/add_exp"
     const val profile = "/profile"
     const val stats = "/stats"
+    const val money_recap = "/money_recap"
     const val spends_dashboard = "/spends_dashboard"
     const val all_transactions = "/all_transactions"
 }

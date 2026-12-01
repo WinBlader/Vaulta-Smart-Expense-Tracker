@@ -132,6 +132,10 @@ fun TransactionListScreen(
     val currentUserEmail = currentUser?.email ?: ""
     val currentUserPhone = currentUser?.phoneNumber ?: ""
 
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        viewModel.syncData()
+    }
+
     editingSplitGroup?.let { (targetSplit, groupSplits) ->
         com.waleed.vaulta.android.feature.home.SplitDetailsEditDialog(
             targetSplit = targetSplit,

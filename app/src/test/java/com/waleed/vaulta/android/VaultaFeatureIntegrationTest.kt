@@ -3,6 +3,8 @@ package com.waleed.vaulta.android
 import com.waleed.vaulta.android.data.model.ExpenseEntity
 import com.waleed.vaulta.android.data.model.ExpenseSummary
 import com.waleed.vaulta.android.data.model.TransactionDto
+import com.waleed.vaulta.android.data.model.toCreditOweEntity
+import com.waleed.vaulta.android.data.model.toSharedSplitEntity
 import com.waleed.vaulta.android.feature.home.HomeViewModel
 import com.waleed.vaulta.android.feature.stats.StatsViewModel
 import com.waleed.vaulta.android.utils.NavRouts
@@ -903,5 +905,96 @@ class VaultaFeatureIntegrationTest {
 
         assertEquals("Identical replay must produce identical fingerprint", fp1, fp1Replay)
         assertTrue("Different amount/content/minute must produce distinct fingerprint", fp1 != fpDifferentTx)
+    }
+
+    @Test
+    fun testCreditOweAndSharedSplitSchemaResilientJsonParsing() {
+        val primaryCreditJson = kotlinx.serialization.json.Json.parseToJsonElement(
+            """
+            {
+              "id": "co-1",
+              "user_id": "11111111-1111-1111-1111-111111111111",
+              "counterparty_id": "22222222-2222-2222-2222-222222222222",
+              "person_name": "Waleed Wani",
+              "counterparty_contact": "7889779012",
+              "amount": 5000.0,
+              "type": "CREDIT",
+              "note": "Dinner",
+              "date": 1764500000000,
+              "is_settled": true,
+              "settled_at": 1764500050000
+            }
+            """.trimIndent()
+        ) as kotlinx.serialization.json.JsonObject
+
+        val parsedCo = primaryCreditJson.toCreditOweEntity()
+        assertNotNull(parsedCo)
+        assertEquals("SETTLED", parsedCo!!.status)
+        assertEquals(5000.0, parsedCo.amount, 0.001)
+        assertEquals(1764500000000L, parsedCo.createdAt)
+
+        val primarySplitJson = kotlinx.serialization.json.Json.parseToJsonElement(
+            """
+            {
+              "id": "sp-1",
+              "group_id": "grp-1",
+              "title": "Trip Dinner",
+              "total_amount": 3000.0,
+              "split_amount": 1500.0,
+              "creator_id": "11111111-1111-1111-1111-111111111111",
+              "counterparty_id": "22222222-2222-2222-2222-222222222222",
+              "participant_name": "Waleed",
+              "counterparty_contact": "7889779012",
+              "note": "Olive",
+              "date": 1764500000000,
+              "is_settled": false
+            }
+            """.trimIndent()
+        ) as kotlinx.serialization.json.JsonObject
+
+        val parsedSplit = primarySplitJson.toSharedSplitEntity()
+        assertNotNull(parsedSplit)
+        assertEquals("Waleed", parsedSplit!!.counterpartyName)
+        assertEquals("Olive", parsedSplit.notes)
+        assertEquals("PENDING", parsedSplit.status)
+    }
+
+    @Test
+    fun testMoneyRecapCalculatorMetricsAndEmptySafety() {
+        val expenses = listOf(
+            ExpenseEntity(id = 1, title = "Salary", amount = 50000.0, date = "01/11/2026", type = "Income", userId = "u1"),
+            ExpenseEntity(id = 2, title = "Paid to Zomato", amount = 600.0, date = "07/11/2026", type = "Expense", userId = "u1"), // Sat
+            ExpenseEntity(id = 3, title = "Paid to Zomato", amount = 400.0, date = "14/11/2026", type = "Expense", userId = "u1"), // Sat
+            ExpenseEntity(id = 4, title = "Grocery", amount = 2000.0, date = "15/11/2026", type = "Expense", userId = "u1") // Sun
+        )
+        val novOption = com.waleed.vaulta.android.feature.recap.RecapPeriodOption(2026, 11, "Nov 2026")
+        val recap = com.waleed.vaulta.android.feature.recap.MoneyRecapCalculator.computeRecap(
+            expenses = expenses,
+            creditOwes = emptyList(),
+            sharedSplits = emptyList(),
+            monthlyBudget = 10000.0,
+            option = novOption
+        )
+
+        assertTrue(recap.hasTransactions)
+        assertEquals(50000.0, recap.totalIncome, 0.001)
+        assertEquals(3000.0, recap.totalExpense, 0.001)
+        assertEquals(47000.0, recap.netSaved, 0.001)
+        assertEquals(94.0, recap.savingsRatePercent, 0.01)
+        assertEquals("Grocery", recap.topCategoryName)
+        assertEquals("Zomato", recap.topPayeeName)
+        assertEquals(2, recap.topPayeeCount)
+        assertEquals("The Vault Keeper", recap.persona.title)
+
+        // Empty period must never throw divide-by-zero
+        val emptyRecap = com.waleed.vaulta.android.feature.recap.MoneyRecapCalculator.computeRecap(
+            expenses = emptyList(),
+            creditOwes = emptyList(),
+            sharedSplits = emptyList(),
+            monthlyBudget = 0.0,
+            option = novOption
+        )
+        assertFalse(emptyRecap.hasTransactions)
+        assertEquals(0.0, emptyRecap.savingsRatePercent, 0.001)
     }
 }

@@ -83,6 +83,7 @@ import com.waleed.vaulta.android.ui.theme.Green
 import com.waleed.vaulta.android.ui.theme.LightGrey
 import com.waleed.vaulta.android.ui.theme.Red
 import com.waleed.vaulta.android.ui.theme.Typography
+import com.waleed.vaulta.android.utils.NavRouts
 import com.waleed.vaulta.android.utils.Utils
 import com.waleed.vaulta.android.widget.ExpenseTextView
 import kotlinx.coroutines.launch
@@ -260,7 +261,25 @@ fun StatsScreen(
                         .padding(16.dp)
                         .align(Alignment.Center)
                 )
-                // Note: Three dots removed per user request
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF10B981).copy(alpha = 0.16f))
+                        .clickable {
+                            navController.navigate(NavRouts.money_recap)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "✨ Money Recap",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF10B981),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     ) { paddingValues ->

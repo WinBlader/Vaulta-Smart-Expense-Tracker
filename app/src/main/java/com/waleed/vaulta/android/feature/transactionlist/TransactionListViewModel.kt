@@ -341,6 +341,12 @@ class TransactionListViewModel @Inject constructor(
         }
     }
 
+    fun syncData() {
+        viewModelScope.launch {
+            expenseRepository.syncUserTransactions()
+        }
+    }
+
     private fun filterByDateRange(
         list: List<ExpenseEntity>,
         range: String,
