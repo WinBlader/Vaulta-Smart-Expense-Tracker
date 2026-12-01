@@ -4,7 +4,11 @@ import com.waleed.vaulta.android.data.model.ExpenseEntity
 import com.waleed.vaulta.android.data.model.ExpenseSummary
 import com.waleed.vaulta.android.data.model.TransactionDto
 import com.waleed.vaulta.android.data.model.toCreditOweEntity
+import com.waleed.vaulta.android.data.model.toDto
+import com.waleed.vaulta.android.data.model.toEntity
 import com.waleed.vaulta.android.data.model.toSharedSplitEntity
+import com.waleed.vaulta.android.feature.recap.toEntity
+import com.waleed.vaulta.android.feature.recap.toMoneyRecapData
 import com.waleed.vaulta.android.feature.home.HomeViewModel
 import com.waleed.vaulta.android.feature.stats.StatsViewModel
 import com.waleed.vaulta.android.utils.NavRouts
@@ -996,5 +1000,39 @@ class VaultaFeatureIntegrationTest {
         )
         assertFalse(emptyRecap.hasTransactions)
         assertEquals(0.0, emptyRecap.savingsRatePercent, 0.001)
+    }
+
+    @Test
+    fun testMoneyRecapEntityDtoRoundTripAndMetricsComparison() {
+        val novOption = com.waleed.vaulta.android.feature.recap.RecapPeriodOption(2026, 11, "Nov 2026")
+        val expenses = listOf(
+            ExpenseEntity(id = 1, title = "Salary", amount = 60000.0, date = "01/11/2026", type = "Income", userId = "u1"),
+            ExpenseEntity(id = 2, title = "Grocery", amount = 4500.0, date = "05/11/2026", type = "Expense", userId = "u1")
+        )
+        val computed = com.waleed.vaulta.android.feature.recap.MoneyRecapCalculator.computeRecap(
+            expenses = expenses,
+            creditOwes = emptyList(),
+            sharedSplits = emptyList(),
+            monthlyBudget = 20000.0,
+            option = novOption
+        )
+
+        val entity1 = computed.toEntity(userIdOrGuest = "user-uuid-123", nowMs = 1000L)
+        val entity2DifferentTime = computed.toEntity(userIdOrGuest = "user-uuid-123", nowMs = 9999L)
+        assertTrue(
+            "Same metrics with different timestamps should not trigger redundant writes",
+            com.waleed.vaulta.android.feature.recap.MoneyRecapCalculator.hasSameMetrics(entity1, entity2DifferentTime)
+        )
+
+        val dto = entity1.toDto(resolvedUserId = "user-uuid-123")
+        val restoredEntity = dto.toEntity()
+        assertEquals("user-uuid-123_MONTHLY_2026-11", restoredEntity.id)
+        assertEquals(60000.0, restoredEntity.totalIncome, 0.001)
+        assertEquals("The Vault Keeper", restoredEntity.personaTitle)
+
+        val hydratedRecap = restoredEntity.toMoneyRecapData(monthlyBudget = 20000.0)
+        assertTrue(hydratedRecap.hasTransactions)
+        assertEquals("Nov 2026", hydratedRecap.periodOption.label)
+        assertEquals("The Vault Keeper", hydratedRecap.persona.title)
     }
 }

@@ -2,6 +2,7 @@ package com.waleed.vaulta.android.feature.recap
 
 import com.waleed.vaulta.android.data.model.CreditOweEntity
 import com.waleed.vaulta.android.data.model.ExpenseEntity
+import com.waleed.vaulta.android.data.model.MoneyRecapEntity
 import com.waleed.vaulta.android.data.model.SharedSplitEntity
 import com.waleed.vaulta.android.utils.Utils
 import java.text.SimpleDateFormat
@@ -457,4 +458,130 @@ object MoneyRecapCalculator {
             else -> normalized.take(22)
         }
     }
+
+    fun formatPeriodKey(option: RecapPeriodOption): String {
+        return if (option.month != null) {
+            "${option.year}-${String.format(Locale.US, "%02d", option.month)}"
+        } else {
+            option.year.toString()
+        }
+    }
+
+    fun buildRecapEntityId(userIdOrGuest: String, option: RecapPeriodOption): String {
+        val type = if (option.month != null) "MONTHLY" else "YEARLY"
+        return "${userIdOrGuest}_${type}_${formatPeriodKey(option)}"
+    }
+
+    fun parsePeriodOption(periodType: String, periodKey: String): RecapPeriodOption? {
+        return try {
+            if (periodType.equals("MONTHLY", ignoreCase = true) && periodKey.contains("-")) {
+                val parts = periodKey.split("-")
+                val year = parts[0].toIntOrNull() ?: return null
+                val month = parts[1].toIntOrNull()?.takeIf { it in 1..12 } ?: return null
+                val cal = Calendar.getInstance().apply {
+                    set(Calendar.YEAR, year)
+                    set(Calendar.MONTH, month - 1)
+                    set(Calendar.DAY_OF_MONTH, 1)
+                }
+                val label = SimpleDateFormat("MMM yyyy", Locale.US).format(cal.time)
+                RecapPeriodOption(year = year, month = month, label = label)
+            } else {
+                val year = periodKey.take(4).toIntOrNull() ?: return null
+                RecapPeriodOption(year = year, month = null, label = "$year Year in Review")
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun hasSameMetrics(a: MoneyRecapEntity, b: MoneyRecapEntity): Boolean {
+        return a.id == b.id &&
+            a.userId == b.userId &&
+            a.periodType == b.periodType &&
+            a.periodKey == b.periodKey &&
+            abs(a.totalIncome - b.totalIncome) < 0.01 &&
+            abs(a.totalExpense - b.totalExpense) < 0.01 &&
+            abs(a.netSaved - b.netSaved) < 0.01 &&
+            abs(a.savingsRate - b.savingsRate) < 0.01 &&
+            a.topCategory == b.topCategory &&
+            abs(a.topCategoryAmount - b.topCategoryAmount) < 0.01 &&
+            a.topPayee == b.topPayee &&
+            a.topPayeeCount == b.topPayeeCount &&
+            a.peakDayOfWeek == b.peakDayOfWeek &&
+            a.biggestExpenseTitle == b.biggestExpenseTitle &&
+            abs(a.biggestExpenseAmount - b.biggestExpenseAmount) < 0.01 &&
+            a.splitsCount == b.splitsCount &&
+            abs(a.settledAmount - b.settledAmount) < 0.01 &&
+            a.personaTitle == b.personaTitle
+    }
+}
+
+fun MoneyRecapData.toEntity(
+    userIdOrGuest: String,
+    nowMs: Long = System.currentTimeMillis()
+): MoneyRecapEntity {
+    val typeStr = if (periodType == RecapPeriodType.MONTHLY) "MONTHLY" else "YEARLY"
+    val pKey = MoneyRecapCalculator.formatPeriodKey(periodOption)
+    return MoneyRecapEntity(
+        id = "${userIdOrGuest}_${typeStr}_$pKey",
+        userId = userIdOrGuest,
+        periodType = typeStr,
+        periodKey = pKey,
+        totalIncome = totalIncome,
+        totalExpense = totalExpense,
+        netSaved = netSaved,
+        savingsRate = savingsRatePercent,
+        topCategory = topCategoryName,
+        topCategoryAmount = topCategoryAmount,
+        topPayee = topPayeeName,
+        topPayeeCount = topPayeeCount,
+        peakDayOfWeek = peakDayOfWeek,
+        biggestExpenseTitle = biggestSplurgeTitle,
+        biggestExpenseAmount = biggestSplurgeAmount,
+        splitsCount = squadInteractionCount,
+        settledAmount = totalSettledAmount,
+        personaTitle = persona.title,
+        updatedAt = nowMs
+    )
+}
+
+fun MoneyRecapEntity.toMoneyRecapData(monthlyBudget: Double = 0.0): MoneyRecapData {
+    val option = MoneyRecapCalculator.parsePeriodOption(periodType, periodKey)
+        ?: RecapPeriodOption(2026, null, periodKey)
+    val pType = if (periodType.equals("MONTHLY", ignoreCase = true)) RecapPeriodType.MONTHLY else RecapPeriodType.YEARLY
+    val accentHex = when (personaTitle) {
+        "The Vault Keeper" -> 0xFF10B981
+        "The Budget Pro" -> 0xFF2F7E79
+        "The Split Champion" -> 0xFF6366F1
+        "The Weekend Spender" -> 0xFFEC4899
+        else -> 0xFFF59E0B
+    }
+    return MoneyRecapData(
+        periodOption = option,
+        periodType = pType,
+        hasTransactions = totalIncome > 0.0 || totalExpense > 0.0 || splitsCount > 0,
+        transactionCount = topPayeeCount.coerceAtLeast(if (totalExpense > 0 || totalIncome > 0) 1 else 0),
+        totalIncome = totalIncome,
+        totalExpense = totalExpense,
+        netSaved = netSaved,
+        savingsRatePercent = savingsRate,
+        topCategoryName = topCategory ?: "General",
+        topCategoryAmount = topCategoryAmount,
+        topCategorySharePercent = if (totalExpense > 0.0) (topCategoryAmount / totalExpense) * 100.0 else 0.0,
+        peakDayOfWeek = peakDayOfWeek ?: "—",
+        biggestSplurgeTitle = biggestExpenseTitle ?: "—",
+        biggestSplurgeAmount = biggestExpenseAmount,
+        topPayeeName = topPayee ?: "—",
+        topPayeeCount = topPayeeCount,
+        splitBillCount = splitsCount,
+        totalSettledAmount = settledAmount,
+        squadInteractionCount = splitsCount,
+        persona = MoneyPersona(
+            title = personaTitle,
+            subtitle = "Synced Money Recap snapshot for ${option.label}.",
+            badgeTag = "SAVED RECAP",
+            accentColorHex = accentHex
+        ),
+        monthlyBudget = monthlyBudget
+    )
 }

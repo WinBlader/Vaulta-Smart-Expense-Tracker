@@ -1189,6 +1189,12 @@ class SupabaseAuthService @Inject constructor(
         }
         try {
             ensureSessionInitialized()
+            val uid = client.auth.currentUserOrNull()?.id
+            if (!uid.isNullOrBlank()) {
+                try {
+                    client.from("money_recaps").delete { filter { eq("user_id", uid) } }
+                } catch (_: Exception) {}
+            }
             client.postgrest.rpc("delete_own_account")
             Log.d(TAG, "delete_own_account RPC executed successfully")
         } catch (e: Exception) {
@@ -1196,6 +1202,7 @@ class SupabaseAuthService @Inject constructor(
             try {
                 val uid = client.auth.currentUserOrNull()?.id
                 if (uid != null) {
+                    client.from("money_recaps").delete { filter { eq("user_id", uid) } }
                     client.from("transactions").delete { filter { eq("user_id", uid) } }
                     client.from("credit_owe").delete { filter { eq("user_id", uid) } }
                     client.from("shared_splits").delete { filter { eq("creator_id", uid) } }

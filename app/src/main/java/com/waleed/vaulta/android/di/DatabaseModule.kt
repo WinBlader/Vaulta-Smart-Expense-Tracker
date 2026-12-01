@@ -41,4 +41,9 @@ object DatabaseModule {
     fun provideCreditOweDao(database: ExpenseDatabase): com.waleed.vaulta.android.data.dao.CreditOweDao {
         return database.creditOweDao()
     }
+
+    @Provides
+    fun provideMoneyRecapDao(database: ExpenseDatabase): com.waleed.vaulta.android.data.dao.MoneyRecapDao {
+        return database.moneyRecapDao()
+    }
 }

@@ -89,6 +89,11 @@ class AutoDetectTransactionIntegrationTest {
         override suspend fun settleCreditOwe(id: String): Boolean = true
         override suspend fun deleteCreditOwe(id: String): Boolean = true
         override suspend fun syncCreditOwe() {}
+
+        private val moneyRecapsFlow = MutableStateFlow<List<com.waleed.vaulta.android.data.model.MoneyRecapEntity>>(emptyList())
+        override fun getAllMoneyRecaps(): Flow<List<com.waleed.vaulta.android.data.model.MoneyRecapEntity>> = moneyRecapsFlow
+        override suspend fun upsertMoneyRecap(recap: com.waleed.vaulta.android.data.model.MoneyRecapEntity): Boolean = true
+        override suspend fun syncMoneyRecaps() {}
     }
 
     @Test

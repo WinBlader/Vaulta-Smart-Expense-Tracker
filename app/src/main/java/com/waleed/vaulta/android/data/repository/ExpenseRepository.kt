@@ -13,6 +13,8 @@ import com.waleed.vaulta.android.data.model.ExpenseEntity
 import com.waleed.vaulta.android.data.model.ExpenseSummary
 import com.waleed.vaulta.android.data.model.LegacyCreditOweDto
 import com.waleed.vaulta.android.data.model.LegacySharedSplitDto
+import com.waleed.vaulta.android.data.model.MoneyRecapDto
+import com.waleed.vaulta.android.data.model.MoneyRecapEntity
 import com.waleed.vaulta.android.data.model.ProfileDto
 import com.waleed.vaulta.android.data.model.RemoteTransactionDto
 import com.waleed.vaulta.android.data.model.SharedSplitDto
@@ -20,6 +22,7 @@ import com.waleed.vaulta.android.data.model.SharedSplitEntity
 import com.waleed.vaulta.android.data.model.UserBalanceEntity
 import com.waleed.vaulta.android.data.model.toCreditOweEntity
 import com.waleed.vaulta.android.data.model.toDto
+import com.waleed.vaulta.android.data.model.toEntity
 import com.waleed.vaulta.android.data.model.toLegacyDto
 import com.waleed.vaulta.android.data.model.toSharedSplitEntity
 import kotlinx.serialization.json.JsonObject
@@ -81,6 +84,11 @@ interface ExpenseRepository {
     suspend fun settleCreditOwe(id: String): Boolean
     suspend fun deleteCreditOwe(id: String): Boolean
     suspend fun syncCreditOwe()
+
+    // Monthly & Yearly Money Recap Two-Tier Persistence
+    fun getAllMoneyRecaps(): Flow<List<MoneyRecapEntity>>
+    suspend fun upsertMoneyRecap(recap: MoneyRecapEntity): Boolean
+    suspend fun syncMoneyRecaps()
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -90,6 +98,7 @@ class ExpenseRepositoryImpl @Inject constructor(
     private val sharedSplitDao: SharedSplitDao,
     private val userBalanceDao: UserBalanceDao,
     private val creditOweDao: com.waleed.vaulta.android.data.dao.CreditOweDao,
+    private val moneyRecapDao: com.waleed.vaulta.android.data.dao.MoneyRecapDao,
     private val budgetManager: BudgetManager,
     private val sessionManager: UserSessionManager,
     private val supabaseAuthService: com.waleed.vaulta.android.data.auth.supabase.SupabaseAuthService,
@@ -779,6 +788,9 @@ class ExpenseRepositoryImpl @Inject constructor(
 
                 // 4e. Reinstall Hydration & Sync: Dedicated Credit / Owe Ledger
                 syncCreditOweInternal(effectiveUserId, authUid, latestEmail, latestPhone)
+
+                // 4f. Reinstall Hydration & Sync: Monthly & Yearly Money Recaps
+                syncMoneyRecapsInternal(effectiveUserId, authUid)
             } catch (e: Exception) {
                 Log.e("VaultaCloudSync", "Failed during Supabase pull/push sync: ${e.message}", e)
                 context?.let { CloudSyncWorker.enqueue(it) }
@@ -858,6 +870,7 @@ class ExpenseRepositoryImpl @Inject constructor(
             dao.deleteExpensesForUser(userKey)
             sharedSplitDao.deleteSharedSplitsForUser(userKey)
             creditOweDao.deleteCreditOweForUser(userKey)
+            moneyRecapDao.deleteMoneyRecapsForUser(userKey)
             userBalanceDao.deleteForUser(userKey)
             budgetManager.resetBudgetForUser(userKey)
             sessionManager.setInitialBalance(0.0, userKey)
@@ -873,7 +886,13 @@ class ExpenseRepositoryImpl @Inject constructor(
                                 eq("user_id", authUid)
                             }
                         }
-                        // 2. Reset monthly_budget = 0.0, initial_balance = 0.0, current_balance = 0.0 in public.profiles
+                        // 2. Delete all remote money recaps for this user
+                        try {
+                            client.from("money_recaps").delete {
+                                filter { eq("user_id", authUid) }
+                            }
+                        } catch (_: Exception) {}
+                        // 3. Reset monthly_budget = 0.0, initial_balance = 0.0, current_balance = 0.0 in public.profiles
                         client.from("profiles").update(mapOf("monthly_budget" to 0.0, "initial_balance" to 0.0, "current_balance" to 0.0)) {
                             filter {
                                 eq("id", authUid)
@@ -1595,6 +1614,100 @@ class ExpenseRepositoryImpl @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e("VaultaSync", "Error in pushCreditOweToCloud ${entry.id}: ${e.message}", e)
+        }
+    }
+
+    // ==========================================
+    // Money Recap Two-Tier Persistence (RoomDB + Supabase)
+    // ==========================================
+
+    override fun getAllMoneyRecaps(): Flow<List<MoneyRecapEntity>> {
+        return sessionManager.currentUser.flatMapLatest { _ ->
+            val userKey = sessionManager.getCurrentUserKey()
+            moneyRecapDao.getMoneyRecapsForUser(userKey)
+        }
+    }
+
+    override suspend fun upsertMoneyRecap(recap: MoneyRecapEntity): Boolean = withContext(Dispatchers.IO) {
+        try {
+            moneyRecapDao.upsertMoneyRecap(recap)
+            pushMoneyRecapToCloud(recap)
+            true
+        } catch (e: Exception) {
+            Log.e("VaultaSync", "Error upserting money_recap ${recap.id}: ${e.message}", e)
+            false
+        }
+    }
+
+    override suspend fun syncMoneyRecaps(): Unit = withContext(Dispatchers.IO) {
+        val userKey = sessionManager.getCurrentUserKey()
+        val authUid = ensureAuthenticatedSession()
+        if (!authUid.isNullOrBlank()) {
+            syncMoneyRecapsInternal(userKey, authUid)
+        }
+    }
+
+    private suspend fun syncMoneyRecapsInternal(userKey: String, authUid: String) {
+        if (!SupabaseClientProvider.isConfigured() || authUid.isBlank()) return
+        try {
+            if (userKey != "guest" && userKey.isNotBlank()) {
+                try {
+                    moneyRecapDao.claimGuestMoneyRecaps(userKey)
+                } catch (_: Exception) {}
+            }
+
+            val client = SupabaseClientProvider.client
+            val remoteList = client.from("money_recaps").select {
+                filter {
+                    eq("user_id", authUid)
+                }
+            }.decodeList<MoneyRecapDto>()
+
+            val localList = (moneyRecapDao.getMoneyRecapsListForUser(userKey) +
+                (if (authUid != userKey) moneyRecapDao.getMoneyRecapsListForUser(authUid) else emptyList()))
+                .distinctBy { it.id }
+
+            // Pull remote recaps that are missing locally or newer than local
+            for (remote in remoteList) {
+                val localMatch = localList.firstOrNull { it.id == remote.id }
+                if (localMatch == null || remote.updatedAt >= localMatch.updatedAt) {
+                    val entity = remote.toEntity().copy(
+                        userId = if (isValidUuid(remote.userId)) remote.userId else userKey
+                    )
+                    moneyRecapDao.upsertMoneyRecap(entity)
+                }
+            }
+
+            // Push any local recaps missing from remote or newer than remote
+            for (local in localList) {
+                val remoteMatch = remoteList.firstOrNull { it.id == local.id }
+                if (remoteMatch == null || local.updatedAt > remoteMatch.updatedAt) {
+                    pushMoneyRecapToCloud(local)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("VaultaSync", "Failed syncing money_recaps: ${e.message}", e)
+        }
+    }
+
+    private suspend fun pushMoneyRecapToCloud(recap: MoneyRecapEntity) {
+        if (!SupabaseClientProvider.isConfigured() || recap.userId == "guest" || recap.userId.isBlank()) {
+            return
+        }
+        val authUid = ensureAuthenticatedSession()
+        if (authUid.isNullOrBlank()) {
+            Log.w("VaultaSync", "No active Supabase auth session for pushMoneyRecapToCloud (${recap.id})")
+            return
+        }
+        try {
+            val resolvedUserId = if (isValidUuid(recap.userId)) recap.userId.trim() else authUid
+            val dto = recap.toDto(resolvedUserId = resolvedUserId)
+            SupabaseClientProvider.client.from("money_recaps").upsert(dto) {
+                onConflict = "id"
+            }
+            Log.d("VaultaSync", "Successfully pushed money_recap ${recap.id} to Supabase")
+        } catch (e: Exception) {
+            Log.e("VaultaSync", "Failed pushing money_recap ${recap.id} to Supabase: ${e.message}", e)
         }
     }
 }

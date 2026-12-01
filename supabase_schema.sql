@@ -346,3 +346,57 @@ CREATE POLICY "Users can delete involved shared_splits"
 
 CREATE INDEX IF NOT EXISTS idx_shared_splits_creator_id ON public.shared_splits(creator_id);
 CREATE INDEX IF NOT EXISTS idx_shared_splits_counterparty_id ON public.shared_splits(counterparty_id);
+
+-- ==============================================================================
+-- 11. Monthly & Yearly Vaulta Money Recaps Table & RLS Policies
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.money_recaps (
+    id TEXT PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    period_type TEXT NOT NULL,
+    period_key TEXT NOT NULL,
+    total_income DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    total_expense DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    net_saved DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    savings_rate DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    top_category TEXT,
+    top_category_amount DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    top_payee TEXT,
+    top_payee_count INTEGER NOT NULL DEFAULT 0,
+    peak_day_of_week TEXT,
+    biggest_expense_title TEXT,
+    biggest_expense_amount DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    splits_count INTEGER NOT NULL DEFAULT 0,
+    settled_amount DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    persona_title TEXT NOT NULL,
+    updated_at BIGINT NOT NULL
+);
+
+ALTER TABLE public.money_recaps ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Users can view their own money_recaps" ON public.money_recaps;
+CREATE POLICY "Users can view their own money_recaps"
+    ON public.money_recaps
+    FOR SELECT
+    USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Users can insert their own money_recaps" ON public.money_recaps;
+CREATE POLICY "Users can insert their own money_recaps"
+    ON public.money_recaps
+    FOR INSERT
+    WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Users can update their own money_recaps" ON public.money_recaps;
+CREATE POLICY "Users can update their own money_recaps"
+    ON public.money_recaps
+    FOR UPDATE
+    USING (auth.uid() = user_id)
+    WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Users can delete their own money_recaps" ON public.money_recaps;
+CREATE POLICY "Users can delete their own money_recaps"
+    ON public.money_recaps
+    FOR DELETE
+    USING (auth.uid() = user_id);
+
+CREATE INDEX IF NOT EXISTS idx_money_recaps_user_id ON public.money_recaps(user_id);

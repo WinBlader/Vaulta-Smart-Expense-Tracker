@@ -3,14 +3,21 @@ package com.waleed.vaulta.android.feature.recap
 import androidx.lifecycle.viewModelScope
 import com.waleed.vaulta.android.base.BaseViewModel
 import com.waleed.vaulta.android.base.UiEvent
+import com.waleed.vaulta.android.data.model.CreditOweEntity
+import com.waleed.vaulta.android.data.model.ExpenseEntity
+import com.waleed.vaulta.android.data.model.MoneyRecapEntity
+import com.waleed.vaulta.android.data.model.SharedSplitEntity
 import com.waleed.vaulta.android.data.repository.BudgetRepository
 import com.waleed.vaulta.android.data.repository.ExpenseRepository
+import com.waleed.vaulta.android.data.session.UserSessionManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class MoneyRecapUiState(
@@ -26,7 +33,8 @@ data class MoneyRecapUiState(
 @HiltViewModel
 class MoneyRecapViewModel @Inject constructor(
     private val expenseRepository: ExpenseRepository,
-    private val budgetRepository: BudgetRepository
+    private val budgetRepository: BudgetRepository,
+    private val sessionManager: UserSessionManager
 ) : BaseViewModel() {
 
     private val _periodType = MutableStateFlow(RecapPeriodType.MONTHLY)
@@ -35,13 +43,20 @@ class MoneyRecapViewModel @Inject constructor(
     private val _hideExactAmounts = MutableStateFlow(false)
     private val _pagerResetNonce = MutableStateFlow(0)
 
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            expenseRepository.syncMoneyRecaps()
+        }
+    }
+
     private val dataSources = combine(
         expenseRepository.getAllExpenses(),
         expenseRepository.getAllCreditOwe(),
         expenseRepository.getAllSharedSplits(),
+        expenseRepository.getAllMoneyRecaps(),
         budgetRepository.monthlyBudget
-    ) { expenses, creditOwes, sharedSplits, budget ->
-        QuadData(expenses, creditOwes, sharedSplits, budget)
+    ) { expenses, creditOwes, sharedSplits, savedRecaps, budget ->
+        RecapSources(expenses, creditOwes, sharedSplits, savedRecaps, budget)
     }
 
     private val uiControls = combine(
@@ -55,11 +70,22 @@ class MoneyRecapViewModel @Inject constructor(
     }
 
     val uiState: StateFlow<MoneyRecapUiState> = combine(dataSources, uiControls) { data, controls ->
-        val (monthlyOptions, yearlyOptions) = MoneyRecapCalculator.extractPeriodOptions(
+        val (txMonthly, txYearly) = MoneyRecapCalculator.extractPeriodOptions(
             expenses = data.expenses,
             creditOwes = data.creditOwes,
             sharedSplits = data.sharedSplits
         )
+
+        val savedOptions = data.savedRecaps.mapNotNull {
+            MoneyRecapCalculator.parsePeriodOption(it.periodType, it.periodKey)
+        }
+        val monthlyOptions = (txMonthly + savedOptions.filter { it.month != null })
+            .distinctBy { "${it.year}_${it.month}" }
+            .sortedWith(compareByDescending<RecapPeriodOption> { it.year }.thenByDescending { it.month ?: 0 })
+
+        val yearlyOptions = (txYearly + savedOptions.filter { it.month == null })
+            .distinctBy { it.year }
+            .sortedByDescending { it.year }
 
         val effectiveMonth = controls.selectedMonthly
             ?.takeIf { sel -> monthlyOptions.any { it.year == sel.year && it.month == sel.month } }
@@ -72,7 +98,7 @@ class MoneyRecapViewModel @Inject constructor(
             ?: RecapPeriodOption(2026, null, "2026 Year in Review")
 
         val activeOption = if (controls.periodType == RecapPeriodType.MONTHLY) effectiveMonth else effectiveYear
-        val recap = MoneyRecapCalculator.computeRecap(
+        val computed = MoneyRecapCalculator.computeRecap(
             expenses = data.expenses,
             creditOwes = data.creditOwes,
             sharedSplits = data.sharedSplits,
@@ -80,12 +106,30 @@ class MoneyRecapViewModel @Inject constructor(
             option = activeOption
         )
 
+        val userKey = sessionManager.getCurrentUserKey()
+        val expectedId = MoneyRecapCalculator.buildRecapEntityId(userKey, activeOption)
+        val existingSaved = data.savedRecaps.firstOrNull { it.id == expectedId }
+
+        val displayRecap = when {
+            computed.hasTransactions -> {
+                val freshEntity = computed.toEntity(userIdOrGuest = userKey)
+                if (existingSaved == null || !MoneyRecapCalculator.hasSameMetrics(existingSaved, freshEntity)) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        expenseRepository.upsertMoneyRecap(freshEntity)
+                    }
+                }
+                computed
+            }
+            existingSaved != null -> existingSaved.toMoneyRecapData(data.budget)
+            else -> computed
+        }
+
         MoneyRecapUiState(
             periodType = controls.periodType,
             monthlyOptions = monthlyOptions,
             yearlyOptions = yearlyOptions,
             selectedOption = activeOption,
-            recapData = recap,
+            recapData = displayRecap,
             hideExactAmounts = controls.hideExactAmounts,
             pagerResetNonce = controls.pagerResetNonce
         )
@@ -115,10 +159,11 @@ class MoneyRecapViewModel @Inject constructor(
 
     override fun onEvent(event: UiEvent) {}
 
-    private data class QuadData(
-        val expenses: List<com.waleed.vaulta.android.data.model.ExpenseEntity>,
-        val creditOwes: List<com.waleed.vaulta.android.data.model.CreditOweEntity>,
-        val sharedSplits: List<com.waleed.vaulta.android.data.model.SharedSplitEntity>,
+    private data class RecapSources(
+        val expenses: List<ExpenseEntity>,
+        val creditOwes: List<CreditOweEntity>,
+        val sharedSplits: List<SharedSplitEntity>,
+        val savedRecaps: List<MoneyRecapEntity>,
         val budget: Double
     )
 
