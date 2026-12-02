@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -520,6 +521,7 @@ fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltView
                 monthlyBudget = monthlyBudget,
                 onSetBudgetClicked = { showBudgetDialog = true },
                 onSpendsDashboardClicked = { viewModel.onEvent(HomeUiEvent.OnSpendsDashboardClicked) },
+                onViewMoneyRecapClicked = { navController.navigate(NavRouts.money_recap) },
                 onItemClicked = { item ->
                     if (item.uuid.startsWith("co_")) {
                         val realId = item.uuid.removePrefix("co_")
@@ -797,6 +799,7 @@ fun TransactionList(
     monthlyBudget: Double = 0.0,
     onSetBudgetClicked: (() -> Unit)? = null,
     onSpendsDashboardClicked: (() -> Unit)? = null,
+    onViewMoneyRecapClicked: (() -> Unit)? = null,
     onItemClicked: ((ExpenseEntity) -> Unit)? = null,
     onItemLongClicked: ((ExpenseEntity) -> Unit)? = null,
     onDeleteClicked: ((ExpenseEntity) -> Unit)? = null,
@@ -913,7 +916,135 @@ fun TransactionList(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    val recapBannerContext = androidx.compose.ui.platform.LocalContext.current
+                    val currentMonthRecapKey = remember {
+                        val cal = java.util.Calendar.getInstance()
+                        String.format(
+                            java.util.Locale.US,
+                            "recap_banner_dismissed_%04d-%02d",
+                            cal.get(java.util.Calendar.YEAR),
+                            cal.get(java.util.Calendar.MONTH) + 1
+                        )
+                    }
+                    val recapPrefs = remember(recapBannerContext) {
+                        recapBannerContext.getSharedPreferences(
+                            "vaulta_home_prefs",
+                            android.content.Context.MODE_PRIVATE
+                        )
+                    }
+                    var isRecapBannerDismissed by remember(currentMonthRecapKey) {
+                        mutableStateOf(recapPrefs.getBoolean(currentMonthRecapKey, false))
+                    }
+                    val showRecapBanner = list.isNotEmpty() &&
+                        !isRecapBannerDismissed &&
+                        onViewMoneyRecapClicked != null
+
+                    Spacer(modifier = Modifier.height(if (showRecapBanner) 12.dp else 16.dp))
+
+                    if (showRecapBanner) {
+                        val recapCardBrush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xFF0A2E26),
+                                Color(0xFF103E33),
+                                Color(0xFF2B2613)
+                            )
+                        )
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onViewMoneyRecapClicked?.invoke() },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color(0xFF10B981).copy(alpha = 0.55f),
+                                        Color(0xFFF59E0B).copy(alpha = 0.55f)
+                                    )
+                                )
+                            ),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(recapCardBrush)
+                                    .padding(start = 12.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFF59E0B).copy(alpha = 0.18f))
+                                        .border(
+                                            1.dp,
+                                            Color(0xFFF59E0B).copy(alpha = 0.55f),
+                                            CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "✨",
+                                        fontSize = 16.sp
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Your Money Recap is Ready",
+                                        color = Color.White,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "See your monthly & yearly spending highlights and persona →",
+                                        color = Color(0xFFA7F3D0).copy(alpha = 0.90f),
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { onViewMoneyRecapClicked?.invoke() },
+                                    color = Color(0xFFF59E0B),
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text(
+                                        text = "View",
+                                        color = Color(0xFF1C1302),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        recapPrefs.edit().putBoolean(currentMonthRecapKey, true).apply()
+                                        isRecapBannerDismissed = true
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Dismiss Money Recap",
+                                        tint = Color.White.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                    }
                 }
 
                 Box(modifier = modifier.fillMaxWidth()) {

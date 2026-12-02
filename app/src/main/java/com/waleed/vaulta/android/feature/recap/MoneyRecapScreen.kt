@@ -9,7 +9,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -61,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -103,34 +106,41 @@ fun MoneyRecapScreen(
     val recapData = uiState.recapData
     val isStoryActive = recapData?.hasTransactions == true
 
-    // Auto-advance timer (5 seconds per slide, pauses cleanly on press-and-hold)
-    LaunchedEffect(pagerState.currentPage, uiState.pagerResetNonce, isPaused, isStoryActive) {
+    // Reset slide progress only once the target slide has settled or period changes
+    LaunchedEffect(pagerState.settledPage, uiState.pagerResetNonce, uiState.selectedOption) {
+        slideProgress.snapTo(0f)
+    }
+
+    // Auto-advance timer keyed on settledPage so animateScrollToPage is never cancelled at 50% scroll
+    LaunchedEffect(
+        pagerState.settledPage,
+        pagerState.isScrollInProgress,
+        uiState.pagerResetNonce,
+        uiState.selectedOption,
+        isPaused,
+        isStoryActive
+    ) {
         if (!isStoryActive) {
             slideProgress.snapTo(0f)
             return@LaunchedEffect
         }
-        val current = pagerState.currentPage
-        // Start from 0 on fresh slide arrival
-        if (!isPaused) {
-            // Animate from current value to 1f proportionally over remaining time
+        val settled = pagerState.settledPage
+        if (!isPaused && !pagerState.isScrollInProgress) {
             val startVal = slideProgress.value
             val remainingMs = ((1f - startVal) * SLIDE_DURATION_MS).toLong().coerceAtLeast(100L)
             slideProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = remainingMs.toInt(), easing = { it })
             )
-            if (current < TOTAL_RECAP_SLIDES - 1) {
+            if (settled < TOTAL_RECAP_SLIDES - 1 && !pagerState.isScrollInProgress) {
                 slideProgress.snapTo(0f)
-                pagerState.animateScrollToPage(current + 1)
+                scope.launch {
+                    pagerState.animateScrollToPage(settled + 1)
+                }
             }
         } else {
             slideProgress.stop()
         }
-    }
-
-    // Snap progress back to 0 when manually swiping/tapping to a different slide
-    LaunchedEffect(pagerState.currentPage, uiState.pagerResetNonce) {
-        slideProgress.snapTo(0f)
     }
 
     val backgroundBrush = Brush.verticalGradient(
@@ -349,34 +359,63 @@ fun MoneyRecapScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .pointerInput(pagerState.currentPage) {
-                        detectTapGestures(
-                            onPress = {
-                                isPaused = true
-                                tryAwaitRelease()
-                                isPaused = false
-                            },
-                            onTap = { offset ->
-                                val width = size.width
-                                if (offset.x < width * 0.30f) {
-                                    if (pagerState.currentPage > 0) {
-                                        scope.launch {
-                                            pagerState.animateScrollToPage(pagerState.currentPage - 1)
-                                        }
+                    .pointerInput(Unit) {
+                        val touchSlop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val downTime = System.currentTimeMillis()
+                            isPaused = true
+                            var maxDistance = 0f
+                            var lastChange = down
+                            var cancelled = false
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent(pass = PointerEventPass.Final)
+                                    val tracked = event.changes.firstOrNull { it.id == down.id }
+                                        ?: event.changes.firstOrNull()
+                                    if (tracked == null) {
+                                        cancelled = true
+                                        break
                                     }
+                                    lastChange = tracked
+                                    val dist = (tracked.position - down.position).getDistance()
+                                    if (dist > maxDistance) {
+                                        maxDistance = dist
+                                    }
+                                    if (event.changes.none { it.pressed }) {
+                                        break
+                                    }
+                                }
+                            } finally {
+                                isPaused = false
+                            }
+                            val durationMs = System.currentTimeMillis() - downTime
+                            if (!cancelled &&
+                                maxDistance < touchSlop &&
+                                durationMs < 250L &&
+                                !lastChange.isConsumed &&
+                                !pagerState.isScrollInProgress
+                            ) {
+                                val basePage = pagerState.settledPage
+                                val targetPage = if (down.position.x < size.width * 0.35f) {
+                                    basePage - 1
                                 } else {
-                                    if (pagerState.currentPage < TOTAL_RECAP_SLIDES - 1) {
-                                        scope.launch {
-                                            pagerState.animateScrollToPage(pagerState.currentPage + 1)
-                                        }
+                                    basePage + 1
+                                }
+                                if (targetPage in 0 until TOTAL_RECAP_SLIDES) {
+                                    scope.launch {
+                                        slideProgress.snapTo(0f)
+                                        pagerState.animateScrollToPage(targetPage)
                                     }
                                 }
                             }
-                        )
+                        }
                     }
             ) {
                 HorizontalPager(
                     state = pagerState,
+                    beyondBoundsPageCount = 1,
+                    flingBehavior = PagerDefaults.flingBehavior(state = pagerState),
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
                     when (page) {
@@ -412,7 +451,7 @@ fun MoneyRecapScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Tap left/right • Hold to pause",
+                    text = "Swipe or tap • Hold to pause",
                     fontSize = 11.sp,
                     color = Color.White.copy(alpha = 0.55f)
                 )
