@@ -81,6 +81,7 @@ fun SplitBillDialog(
 
     var activeSearchParticipantIndex by remember { mutableStateOf<Int?>(null) }
     var participantSearchSuggestions by remember { mutableStateOf<List<com.waleed.vaulta.android.data.model.VaultaUserSearchResult>>(emptyList()) }
+    var isSubmitting by remember { mutableStateOf(false) }
 
     val contactsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -659,57 +660,68 @@ fun SplitBillDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
-                            if (isValid) {
-                                val groupId = UUID.randomUUID().toString()
-                                val now = System.currentTimeMillis()
+                            if (isSubmitting) return@Button
+                            isSubmitting = true
+                            if (!isValid) {
+                                isSubmitting = false
+                                return@Button
+                            }
+                            val groupId = UUID.randomUUID().toString()
+                            val now = System.currentTimeMillis()
 
-                                val splitEntities = participants.map { p ->
-                                    val splitAmt = if (isEqualSplit) {
-                                        equalSharePerPerson
-                                    } else {
-                                        p.customAmount.toDoubleOrNull() ?: 0.0
-                                    }
-
-                                    SharedSplitEntity(
-                                        id = UUID.randomUUID().toString(),
-                                        groupId = groupId,
-                                        title = title.trim(),
-                                        totalAmount = totalAmount,
-                                        splitAmount = splitAmt,
-                                        creatorId = currentUserId,
-                                        creatorName = currentUserName,
-                                        creatorContact = currentUserContact.ifBlank { null },
-                                        counterpartyId = p.counterpartyId,
-                                        counterpartyName = p.name.trim(),
-                                        counterpartyContact = if (p.contact.contains("*")) null else p.contact.trim().ifBlank { null },
-                                        direction = "OWED_TO_CREATOR",
-                                        status = "PENDING",
-                                        timestamp = now,
-                                        notes = notes.trim().ifBlank { null }
-                                    )
+                            val splitEntities = participants.map { p ->
+                                val splitAmt = if (isEqualSplit) {
+                                    equalSharePerPerson
+                                } else {
+                                    p.customAmount.toDoubleOrNull() ?: 0.0
                                 }
 
-                                val creatorShare = if (includeCreator) {
-                                    if (isEqualSplit) equalSharePerPerson else creatorCustomShare
-                                } else 0.0
+                                SharedSplitEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    groupId = groupId,
+                                    title = title.trim(),
+                                    totalAmount = totalAmount,
+                                    splitAmount = splitAmt,
+                                    creatorId = currentUserId,
+                                    creatorName = currentUserName,
+                                    creatorContact = currentUserContact.ifBlank { null },
+                                    counterpartyId = p.counterpartyId,
+                                    counterpartyName = p.name.trim(),
+                                    counterpartyContact = if (p.contact.contains("*")) null else p.contact.trim().ifBlank { null },
+                                    direction = "OWED_TO_CREATOR",
+                                    status = "PENDING",
+                                    timestamp = now,
+                                    notes = notes.trim().ifBlank { null }
+                                )
+                            }
 
-                                val creatorExpense = if (includeCreator && creatorShare > 0.0) {
-                                    ExpenseEntity(
-                                        id = (UUID.randomUUID().toString().hashCode() and 0x7FFFFFFF),
-                                        title = "${title.trim()} (My Share)",
-                                        amount = creatorShare,
-                                        date = Utils.formatDateToHumanReadableForm(now),
-                                        type = "Expense",
-                                        userId = currentUserId,
-                                        note = "Personal share of split bill: ${title.trim()}"
-                                    )
-                                } else null
+                            val creatorShare = if (includeCreator) {
+                                if (isEqualSplit) equalSharePerPerson else creatorCustomShare
+                            } else 0.0
 
+                            val creatorExpense = if (includeCreator && creatorShare > 0.0) {
+                                ExpenseEntity(
+                                    id = (UUID.randomUUID().toString().hashCode() and 0x7FFFFFFF),
+                                    title = "${title.trim()} (My Share)",
+                                    amount = creatorShare,
+                                    date = Utils.formatDateToHumanReadableForm(now),
+                                    type = "Expense",
+                                    userId = currentUserId,
+                                    note = "Personal share of split bill: ${title.trim()}"
+                                )
+                            } else null
+
+                            try {
                                 onSaveSplits(splitEntities, creatorExpense)
+                            } catch (_: Exception) {
+                                isSubmitting = false
                             }
                         },
-                        enabled = isValid,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6366F1)),
+                        enabled = isValid && !isSubmitting,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF6366F1),
+                            disabledContainerColor = Color(0xFF6366F1).copy(alpha = 0.6f)
+                        ),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text("Split & Save", fontWeight = FontWeight.Bold, color = Color.White)

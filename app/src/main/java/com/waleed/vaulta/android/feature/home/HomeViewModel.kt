@@ -23,6 +23,9 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -46,8 +49,45 @@ class HomeViewModel @Inject constructor(
         expenseRepository.observeUserBalance(userKey)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    fun insertSharedSplits(splits: List<com.waleed.vaulta.android.data.model.SharedSplitEntity>) {
+    private val operationMutex = Mutex()
+    private val inFlightKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private fun launchGuarded(
+        key: String,
+        block: suspend () -> Unit
+    ) {
+        if (!inFlightKeys.add(key)) return
         viewModelScope.launch {
+            try {
+                operationMutex.withLock {
+                    block()
+                }
+            } finally {
+                inFlightKeys.remove(key)
+            }
+        }
+    }
+
+    fun saveSplitBill(
+        splits: List<com.waleed.vaulta.android.data.model.SharedSplitEntity>,
+        creatorExpense: ExpenseEntity?
+    ) {
+        launchGuarded("save_split_bill") {
+            val success = expenseRepository.insertSharedSplits(splits)
+            if (creatorExpense != null) {
+                expenseRepository.insertExpense(creatorExpense)
+            }
+            if (success) {
+                com.waleed.vaulta.android.widget.VaultaSnackbarController.show(
+                    message = "Split bill created with ${splits.size} members",
+                    durationMs = 3000L
+                )
+            }
+        }
+    }
+
+    fun insertSharedSplits(splits: List<com.waleed.vaulta.android.data.model.SharedSplitEntity>) {
+        launchGuarded("save_split_bill") {
             val success = expenseRepository.insertSharedSplits(splits)
             if (success) {
                 com.waleed.vaulta.android.widget.VaultaSnackbarController.show(
@@ -66,7 +106,7 @@ class HomeViewModel @Inject constructor(
         counterpartyContact: String?,
         counterpartyId: String? = null
     ) {
-        viewModelScope.launch {
+        launchGuarded("save_credit_owe") {
             val userKey = sessionManager.getCurrentUserKey()
             val entry = com.waleed.vaulta.android.data.model.CreditOweEntity(
                 id = java.util.UUID.randomUUID().toString(),
@@ -91,7 +131,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun settleCreditOwe(id: String) {
-        viewModelScope.launch {
+        launchGuarded("settle_co_$id") {
             val success = expenseRepository.settleCreditOwe(id)
             if (success) {
                 com.waleed.vaulta.android.widget.VaultaSnackbarController.show(
@@ -103,7 +143,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun deleteCreditOwe(id: String) {
-        viewModelScope.launch {
+        launchGuarded("delete_co_$id") {
             val success = expenseRepository.deleteCreditOwe(id)
             if (success) {
                 com.waleed.vaulta.android.widget.VaultaSnackbarController.show(
@@ -115,7 +155,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun settleAllInSplitGroup(groupId: String) {
-        viewModelScope.launch {
+        launchGuarded("settle_sp_group_$groupId") {
             val allSplits = expenseRepository.getAllSharedSplits().first()
             val groupSplits = allSplits.filter { (it.groupId == groupId) && it.status.equals("PENDING", ignoreCase = true) }
             for (split in groupSplits) {
@@ -137,7 +177,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun settleSharedSplit(id: String) {
-        viewModelScope.launch {
+        launchGuarded("settle_sp_$id") {
             val success = expenseRepository.settleSharedSplit(id)
             if (success) {
                 com.waleed.vaulta.android.widget.VaultaSnackbarController.show(
@@ -149,7 +189,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun settleSplitCustom(splitsToSettle: List<com.waleed.vaulta.android.data.model.SharedSplitEntity>, customAmounts: Map<String, Double>) {
-        viewModelScope.launch {
+        launchGuarded("settle_sp_custom") {
             for (split in splitsToSettle) {
                 val customAmt = customAmounts[split.id]
                 if (customAmt != null && customAmt < split.splitAmount && customAmt > 0) {
@@ -168,7 +208,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun deleteSharedSplit(id: String) {
-        viewModelScope.launch {
+        launchGuarded("delete_sp_$id") {
             val success = expenseRepository.deleteSharedSplit(id)
             if (success) {
                 com.waleed.vaulta.android.widget.VaultaSnackbarController.show(
@@ -197,7 +237,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun insertExpense(expense: ExpenseEntity) {
-        viewModelScope.launch {
+        launchGuarded("insert_exp_${expense.uuid}") {
             val success = expenseRepository.insertExpense(expense)
             if (success) {
                 com.waleed.vaulta.android.widget.VaultaSnackbarController.show(
@@ -209,7 +249,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun updateExpense(expense: ExpenseEntity) {
-        viewModelScope.launch {
+        launchGuarded("update_exp_${expense.uuid}_${expense.id}") {
             val success = expenseRepository.updateExpense(expense)
             if (success) {
                 com.waleed.vaulta.android.widget.VaultaSnackbarController.show(
@@ -221,16 +261,14 @@ class HomeViewModel @Inject constructor(
     }
 
     fun deleteItem(item: ExpenseEntity) {
-        viewModelScope.launch {
-            if (item.uuid.startsWith("co_")) {
-                val realId = item.uuid.removePrefix("co_")
-                deleteCreditOwe(realId)
-            } else if (item.uuid.startsWith("sp_")) {
-                val realId = item.uuid.removePrefix("sp_")
-                deleteSharedSplit(realId)
-            } else {
-                deleteExpense(item)
-            }
+        if (item.uuid.startsWith("co_")) {
+            val realId = item.uuid.removePrefix("co_")
+            deleteCreditOwe(realId)
+        } else if (item.uuid.startsWith("sp_")) {
+            val realId = item.uuid.removePrefix("sp_")
+            deleteSharedSplit(realId)
+        } else {
+            deleteExpense(item)
         }
     }
 
@@ -239,13 +277,13 @@ class HomeViewModel @Inject constructor(
     }
 
     fun updateCreditOwe(entry: com.waleed.vaulta.android.data.model.CreditOweEntity) {
-        viewModelScope.launch {
+        launchGuarded("update_co_${entry.id}") {
             expenseRepository.updateCreditOwe(entry)
         }
     }
 
     fun updateSharedSplit(split: com.waleed.vaulta.android.data.model.SharedSplitEntity) {
-        viewModelScope.launch {
+        launchGuarded("update_sp_${split.id}") {
             expenseRepository.updateSharedSplit(split)
         }
     }
@@ -257,14 +295,14 @@ class HomeViewModel @Inject constructor(
     }
 
     fun deleteExpense(expense: ExpenseEntity) {
-        viewModelScope.launch {
+        launchGuarded("delete_exp_${expense.uuid}_${expense.id}") {
             val success = expenseRepository.deleteExpense(expense)
             if (success) {
                 com.waleed.vaulta.android.widget.VaultaSnackbarController.show(
                     message = "Transaction deleted",
                     actionLabel = "UNDO",
                     onAction = {
-                        viewModelScope.launch {
+                        launchGuarded("undo_exp_${expense.uuid}_${expense.id}") {
                             expenseRepository.insertExpense(expense)
                         }
                     },
@@ -332,8 +370,8 @@ class HomeViewModel @Inject constructor(
         val netTransactions = getRawTransactionNet(list)
         val newInitialBalance = targetBalance - netTransactions
         val userKey = sessionManager.getCurrentUserKey()
-        sessionManager.setInitialBalance(newInitialBalance, userKey)
-        viewModelScope.launch {
+        launchGuarded("update_balance") {
+            sessionManager.setInitialBalance(newInitialBalance, userKey)
             try {
                 expenseRepository.recomputeAndPersistBalance(userKey)
                 supabaseAuthService.updateBalancesCloud(newInitialBalance, targetBalance, userKey)

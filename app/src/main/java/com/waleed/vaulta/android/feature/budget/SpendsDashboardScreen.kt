@@ -563,6 +563,7 @@ fun SetBudgetDialog(
     var budgetInput by remember {
         mutableStateOf(if (currentBudget > 0) currentBudget.toInt().toString() else "")
     }
+    var isSubmitting by remember(currentBudget) { mutableStateOf(false) }
 
     val presetAmounts = listOf(5000, 10000, 20000, 30000, 50000, 100000)
 
@@ -628,10 +629,20 @@ fun SetBudgetDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    if (isSubmitting) return@Button
+                    isSubmitting = true
                     val amount = budgetInput.toDoubleOrNull() ?: 0.0
-                    onSave(amount)
+                    try {
+                        onSave(amount)
+                    } catch (_: Exception) {
+                        isSubmitting = false
+                    }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                enabled = !isSubmitting,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                )
             ) {
                 Text("Save Budget", color = Color.White)
             }
@@ -639,7 +650,18 @@ fun SetBudgetDialog(
         dismissButton = {
             Row {
                 if (currentBudget > 0) {
-                    TextButton(onClick = { onSave(0.0) }) {
+                    TextButton(
+                        onClick = {
+                            if (isSubmitting) return@TextButton
+                            isSubmitting = true
+                            try {
+                                onSave(0.0)
+                            } catch (_: Exception) {
+                                isSubmitting = false
+                            }
+                        },
+                        enabled = !isSubmitting
+                    ) {
                         Text("Remove", color = Red)
                     }
                 }

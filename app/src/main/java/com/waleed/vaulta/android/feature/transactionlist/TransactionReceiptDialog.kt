@@ -96,6 +96,7 @@ fun TransactionReceiptDialog(
 
     // Delete Confirmation Dialog
     if (showDeleteConfirmation) {
+        var isSubmittingDelete by remember(showDeleteConfirmation) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showDeleteConfirmation = false },
             title = {
@@ -124,11 +125,17 @@ fun TransactionReceiptDialog(
             confirmButton = {
                 Button(
                     onClick = {
+                        if (isSubmittingDelete) return@Button
+                        isSubmittingDelete = true
                         showDeleteConfirmation = false
                         onDelete?.invoke(currentItem)
                         onDismiss()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Red),
+                    enabled = !isSubmittingDelete,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Red,
+                        disabledContainerColor = Red.copy(alpha = 0.6f)
+                    ),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text("Delete", color = Color.White, fontWeight = FontWeight.Bold)

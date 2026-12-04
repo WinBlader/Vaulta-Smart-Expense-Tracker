@@ -246,6 +246,7 @@ fun TransactionListScreen(
     }
 
     if (recordToDelete != null) {
+        var isSubmittingDelete by remember(recordToDelete) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { recordToDelete = null },
             title = {
@@ -266,6 +267,8 @@ fun TransactionListScreen(
             confirmButton = {
                 Button(
                     onClick = {
+                        if (isSubmittingDelete) return@Button
+                        isSubmittingDelete = true
                         when (val target = recordToDelete) {
                             is DeleteRecordTarget.Transaction -> viewModel.onEvent(TransactionListUiEvent.OnDeleteTransaction(target.item))
                             is DeleteRecordTarget.CreditOwe -> viewModel.deleteCreditOwe(target.id)
@@ -274,7 +277,11 @@ fun TransactionListScreen(
                         }
                         recordToDelete = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Red),
+                    enabled = !isSubmittingDelete,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Red,
+                        disabledContainerColor = Red.copy(alpha = 0.6f)
+                    ),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
@@ -988,13 +995,20 @@ fun TransactionListScreen(
                                                 }
 
                                                 if (hasPending) {
+                                                    var isSubmittingSettleAll by remember(first.groupId, hasPending) { mutableStateOf(false) }
                                                     Button(
                                                         onClick = {
+                                                            if (isSubmittingSettleAll) return@Button
+                                                            isSubmittingSettleAll = true
                                                             first.groupId?.let { gid -> viewModel.settleAllInSplitGroup(gid) }
                                                         },
+                                                        enabled = !isSubmittingSettleAll,
                                                         shape = RoundedCornerShape(8.dp),
                                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6366F1))
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = Color(0xFF6366F1),
+                                                            disabledContainerColor = Color(0xFF6366F1).copy(alpha = 0.6f)
+                                                        )
                                                     ) {
                                                         Text("Settle All", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                                     }
@@ -1052,11 +1066,20 @@ fun TransactionListScreen(
                                                     )
 
                                                     if (!isSettled) {
+                                                        var isSubmittingSplitSettle by remember(split.id, isSettled) { mutableStateOf(false) }
                                                         Button(
-                                                            onClick = { viewModel.settleSharedSplit(split.id) },
+                                                            onClick = {
+                                                                if (isSubmittingSplitSettle) return@Button
+                                                                isSubmittingSplitSettle = true
+                                                                viewModel.settleSharedSplit(split.id)
+                                                            },
+                                                            enabled = !isSubmittingSplitSettle,
                                                             shape = RoundedCornerShape(8.dp),
                                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6366F1))
+                                                            colors = ButtonDefaults.buttonColors(
+                                                                containerColor = Color(0xFF6366F1),
+                                                                disabledContainerColor = Color(0xFF6366F1).copy(alpha = 0.6f)
+                                                            )
                                                         ) {
                                                             Text("Settle", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                                         }
@@ -1248,11 +1271,20 @@ fun TransactionListScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             if (!isSettled) {
+                                                var isSubmittingCoSettle by remember(co.id, isSettled) { mutableStateOf(false) }
                                                 Button(
-                                                    onClick = { viewModel.settleCreditOwe(co.id) },
+                                                    onClick = {
+                                                        if (isSubmittingCoSettle) return@Button
+                                                        isSubmittingCoSettle = true
+                                                        viewModel.settleCreditOwe(co.id)
+                                                    },
+                                                    enabled = !isSubmittingCoSettle,
                                                     shape = RoundedCornerShape(8.dp),
                                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = Color(0xFF10B981),
+                                                        disabledContainerColor = Color(0xFF10B981).copy(alpha = 0.6f)
+                                                    )
                                                 ) {
                                                     Text("Settle Up", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                                 }

@@ -16,9 +16,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
-import javax.inject.Inject
-
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
 
 data class ChartData(
     val entries: List<Entry> = emptyList(),
@@ -124,8 +126,32 @@ class StatsViewModel @Inject constructor(
         )
     }
 
-    fun deleteItem(item: ExpenseEntity) {
+    private val operationMutex = Mutex()
+    private val inFlightKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private fun launchGuarded(
+        key: String,
+        block: suspend () -> Unit
+    ) {
+        if (!inFlightKeys.add(key)) return
         viewModelScope.launch {
+            try {
+                operationMutex.withLock {
+                    block()
+                }
+            } finally {
+                inFlightKeys.remove(key)
+            }
+        }
+    }
+
+    fun deleteItem(item: ExpenseEntity) {
+        val key = when {
+            item.uuid.startsWith("co_") -> "delete_co_${item.uuid.removePrefix("co_")}"
+            item.uuid.startsWith("sp_") -> "delete_sp_${item.uuid.removePrefix("sp_")}"
+            else -> "delete_exp_${item.uuid}_${item.id}"
+        }
+        launchGuarded(key) {
             if (item.uuid.startsWith("co_")) {
                 val realId = item.uuid.removePrefix("co_")
                 expenseRepository.deleteCreditOwe(realId)
@@ -151,13 +177,13 @@ class StatsViewModel @Inject constructor(
     }
 
     fun updateCreditOwe(entry: com.waleed.vaulta.android.data.model.CreditOweEntity) {
-        viewModelScope.launch {
+        launchGuarded("update_co_${entry.id}") {
             expenseRepository.updateCreditOwe(entry)
         }
     }
 
     fun updateSharedSplit(split: com.waleed.vaulta.android.data.model.SharedSplitEntity) {
-        viewModelScope.launch {
+        launchGuarded("update_sp_${split.id}") {
             expenseRepository.updateSharedSplit(split)
         }
     }
@@ -169,19 +195,19 @@ class StatsViewModel @Inject constructor(
     }
 
     fun settleCreditOwe(id: String) {
-        viewModelScope.launch {
+        launchGuarded("settle_co_$id") {
             expenseRepository.settleCreditOwe(id)
         }
     }
 
     fun settleSharedSplit(id: String) {
-        viewModelScope.launch {
+        launchGuarded("settle_sp_$id") {
             expenseRepository.settleSharedSplit(id)
         }
     }
 
     fun settleAllInSplitGroup(groupId: String) {
-        viewModelScope.launch {
+        launchGuarded("settle_sp_group_$groupId") {
             val allSplits = sharedSplits.value
             val groupSplits = allSplits.filter { (it.groupId == groupId) && it.status.equals("PENDING", ignoreCase = true) }
             for (split in groupSplits) {
@@ -191,7 +217,7 @@ class StatsViewModel @Inject constructor(
     }
 
     fun settleSplitCustom(splitsToSettle: List<com.waleed.vaulta.android.data.model.SharedSplitEntity>, customAmounts: Map<String, Double>) {
-        viewModelScope.launch {
+        launchGuarded("settle_sp_custom") {
             for (split in splitsToSettle) {
                 val customAmt = customAmounts[split.id]
                 if (customAmt != null && customAmt < split.splitAmount && customAmt > 0) {
@@ -205,7 +231,7 @@ class StatsViewModel @Inject constructor(
     }
 
     fun updateExpense(expense: ExpenseEntity) {
-        viewModelScope.launch {
+        launchGuarded("update_exp_${expense.uuid}_${expense.id}") {
             expenseRepository.updateExpense(expense)
         }
     }

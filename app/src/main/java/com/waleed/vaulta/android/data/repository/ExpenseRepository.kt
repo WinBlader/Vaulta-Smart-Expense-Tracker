@@ -39,6 +39,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import javax.inject.Inject
@@ -106,6 +108,23 @@ class ExpenseRepositoryImpl @Inject constructor(
 ) : ExpenseRepository {
 
     private val creatorNameCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val repoWriteMutex = Mutex()
+    private val recentInsertTimestamps = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val insertDedupWindowMs = 1500L
+
+    private fun buildExpenseDedupKey(expense: ExpenseEntity, userId: String): String {
+        return "exp|$userId|${expense.type}|${expense.title.trim()}|${expense.amount}|${expense.date}|${expense.note?.trim().orEmpty()}"
+    }
+
+    private fun buildCreditOweDedupKey(entry: com.waleed.vaulta.android.data.model.CreditOweEntity): String {
+        return "co|${entry.userId}|${entry.type}|${entry.personName.trim()}|${entry.amount}|${entry.counterpartyContact.orEmpty()}|${entry.note.orEmpty()}"
+    }
+
+    private fun buildSplitDedupKey(splits: List<SharedSplitEntity>): String {
+        val first = splits.firstOrNull() ?: return "sp|empty"
+        val members = splits.joinToString(",") { "${it.counterpartyName.trim()}:${it.splitAmount}" }
+        return "sp|${first.creatorId}|${first.title.trim()}|${first.totalAmount}|$members|${first.notes.orEmpty()}"
+    }
     private val creatorPrefs by lazy {
         context?.getSharedPreferences("vaulta_creator_names", Context.MODE_PRIVATE)
     }
@@ -461,93 +480,118 @@ class ExpenseRepositoryImpl @Inject constructor(
     }
 
     override suspend fun insertExpense(expense: ExpenseEntity): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val userKey = sessionManager.getCurrentUserKey()
-            val stableUuid = if (expense.uuid.isNotBlank()) expense.uuid else UUID.randomUUID().toString()
-            val resolvedUserId = if (expense.userId.isBlank() || expense.userId == "guest") {
-                if (userKey.isNotBlank() && userKey != "guest") userKey else expense.userId
-            } else {
-                expense.userId
-            }
-            val toSave = expense.copy(
-                userId = resolvedUserId,
-                uuid = stableUuid
-            )
-            dao.insertExpense(toSave)
-            val updated = dao.getAllExpenseForUser(if (resolvedUserId.isNotBlank()) resolvedUserId else userKey).first()
-            budgetManager.checkBudgetAndNotify(updated)
-            recomputeAndPersistBalance(resolvedUserId)
+        repoWriteMutex.withLock {
+            try {
+                val userKey = sessionManager.getCurrentUserKey()
+                val stableUuid = if (expense.uuid.isNotBlank()) expense.uuid else UUID.randomUUID().toString()
+                val resolvedUserId = if (expense.userId.isBlank() || expense.userId == "guest") {
+                    if (userKey.isNotBlank() && userKey != "guest") userKey else expense.userId
+                } else {
+                    expense.userId
+                }
+                if (expense.uuid.isNotBlank() && dao.getExpenseByUuid(stableUuid) != null) {
+                    return@withLock true
+                }
+                val now = System.currentTimeMillis()
+                val dedupKey = buildExpenseDedupKey(expense, resolvedUserId)
+                val lastInsertedAt = recentInsertTimestamps[dedupKey] ?: 0L
+                if (now - lastInsertedAt < insertDedupWindowMs) {
+                    Log.d("VaultaCloudSync", "Suppressed duplicate insertExpense within ${insertDedupWindowMs}ms")
+                    return@withLock true
+                }
+                recentInsertTimestamps[dedupKey] = now
 
-            // Asynchronously sync to Supabase if authenticated (skip guest)
-            pushTransactionToCloud(toSave)
-            true
-        } catch (e: Exception) {
-            Log.e("VaultaCloudSync", "Failed inserting expense locally: ${e.message}", e)
-            false
+                val toSave = expense.copy(
+                    userId = resolvedUserId,
+                    uuid = stableUuid
+                )
+                dao.insertExpense(toSave)
+                val updated = dao.getAllExpenseForUser(if (resolvedUserId.isNotBlank()) resolvedUserId else userKey).first()
+                budgetManager.checkBudgetAndNotify(updated)
+                recomputeAndPersistBalance(resolvedUserId)
+
+                // Asynchronously sync to Supabase if authenticated (skip guest)
+                pushTransactionToCloud(toSave)
+                true
+            } catch (e: Exception) {
+                Log.e("VaultaCloudSync", "Failed inserting expense locally: ${e.message}", e)
+                false
+            }
         }
     }
 
     override suspend fun updateExpense(expense: ExpenseEntity): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val userKey = sessionManager.getCurrentUserKey()
-            val stableUuid = if (expense.uuid.isNotBlank()) expense.uuid else UUID.randomUUID().toString()
-            val resolvedUserId = if (expense.userId.isBlank() || expense.userId == "guest") {
-                if (userKey.isNotBlank() && userKey != "guest") userKey else expense.userId
-            } else {
-                expense.userId
-            }
-            val toSave = expense.copy(
-                userId = resolvedUserId,
-                uuid = stableUuid
-            )
-            dao.updateExpense(toSave)
-            val updated = dao.getAllExpenseForUser(if (resolvedUserId.isNotBlank()) resolvedUserId else userKey).first()
-            budgetManager.checkBudgetAndNotify(updated)
-            recomputeAndPersistBalance(resolvedUserId)
+        repoWriteMutex.withLock {
+            try {
+                val userKey = sessionManager.getCurrentUserKey()
+                val stableUuid = if (expense.uuid.isNotBlank()) expense.uuid else UUID.randomUUID().toString()
+                val resolvedUserId = if (expense.userId.isBlank() || expense.userId == "guest") {
+                    if (userKey.isNotBlank() && userKey != "guest") userKey else expense.userId
+                } else {
+                    expense.userId
+                }
+                val toSave = expense.copy(
+                    userId = resolvedUserId,
+                    uuid = stableUuid
+                )
+                dao.updateExpense(toSave)
+                val updated = dao.getAllExpenseForUser(if (resolvedUserId.isNotBlank()) resolvedUserId else userKey).first()
+                budgetManager.checkBudgetAndNotify(updated)
+                recomputeAndPersistBalance(resolvedUserId)
 
-            pushTransactionToCloud(toSave)
-            true
-        } catch (e: Exception) {
-            Log.e("VaultaCloudSync", "Failed updating expense locally: ${e.message}", e)
-            false
+                pushTransactionToCloud(toSave)
+                true
+            } catch (e: Exception) {
+                Log.e("VaultaCloudSync", "Failed updating expense locally: ${e.message}", e)
+                false
+            }
         }
     }
 
     override suspend fun deleteExpense(expense: ExpenseEntity): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val userKey = sessionManager.getCurrentUserKey()
-            dao.deleteExpense(expense)
+        repoWriteMutex.withLock {
+            try {
+                val userKey = sessionManager.getCurrentUserKey()
+                val resolvedUserId = if (expense.userId.isBlank() || expense.userId == "guest") {
+                    if (userKey.isNotBlank() && userKey != "guest") userKey else expense.userId
+                } else {
+                    expense.userId
+                }
+                recentInsertTimestamps.remove(buildExpenseDedupKey(expense, resolvedUserId))
+                recentInsertTimestamps.remove(buildExpenseDedupKey(expense, expense.userId))
+                dao.deleteExpense(expense)
 
-            if (SupabaseClientProvider.isConfigured() && userKey != "guest" && userKey.isNotBlank()) {
-                val authUid = ensureAuthenticatedSession()
-                if (!authUid.isNullOrBlank()) {
-                    try {
-                        val client = SupabaseClientProvider.client
-                        val targetUuid = expense.uuid.ifBlank { null }
-                        client.from("transactions").delete {
-                            filter {
-                                eq("user_id", authUid)
-                                if (targetUuid != null) {
-                                    eq("id", targetUuid)
-                                } else {
-                                    eq("title", expense.title)
-                                    eq("amount", expense.amount)
+                if (SupabaseClientProvider.isConfigured() && userKey != "guest" && userKey.isNotBlank()) {
+                    val authUid = ensureAuthenticatedSession()
+                    if (!authUid.isNullOrBlank()) {
+                        try {
+                            val client = SupabaseClientProvider.client
+                            val targetUuid = expense.uuid.ifBlank { null }
+                            client.from("transactions").delete {
+                                filter {
+                                    eq("user_id", authUid)
+                                    if (targetUuid != null) {
+                                        eq("id", targetUuid)
+                                    } else {
+                                        eq("title", expense.title)
+                                        eq("amount", expense.amount)
+                                    }
                                 }
                             }
+                        } catch (e: Exception) {
+                            Log.e("VaultaCloudSync", "Notice during cloud transaction delete: ${e.message}", e)
                         }
-                    } catch (e: Exception) {
-                        Log.e("VaultaCloudSync", "Notice during cloud transaction delete: ${e.message}", e)
                     }
                 }
-            }
 
-            val updated = dao.getAllExpenseForUser(userKey).first()
-            budgetManager.checkBudgetAndNotify(updated)
-            recomputeAndPersistBalance(userKey)
-            true
-        } catch (e: Exception) {
-            Log.e("VaultaCloudSync", "Failed deleting expense: ${e.message}", e)
-            false
+                val updated = dao.getAllExpenseForUser(userKey).first()
+                budgetManager.checkBudgetAndNotify(updated)
+                recomputeAndPersistBalance(userKey)
+                true
+            } catch (e: Exception) {
+                Log.e("VaultaCloudSync", "Failed deleting expense: ${e.message}", e)
+                false
+            }
         }
     }
 
@@ -1013,123 +1057,159 @@ class ExpenseRepositoryImpl @Inject constructor(
     }
 
     override suspend fun insertSharedSplit(split: SharedSplitEntity): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val normalizedSplit = split.copy(
-                counterpartyContact = normalizeContactForSync(split.counterpartyContact) ?: split.counterpartyContact?.trim()?.ifBlank { null }
-            )
-            sharedSplitDao.insertSharedSplit(normalizedSplit)
-            pushSharedSplitToCloud(normalizedSplit)
-            recomputeAndPersistBalance()
-            true
-        } catch (e: Exception) {
-            Log.e("VaultaCloudSync", "Error inserting shared split: ${e.message}", e)
-            false
+        repoWriteMutex.withLock {
+            try {
+                if (sharedSplitDao.getSharedSplitById(split.id) != null) {
+                    return@withLock true
+                }
+                val normalizedSplit = split.copy(
+                    counterpartyContact = normalizeContactForSync(split.counterpartyContact) ?: split.counterpartyContact?.trim()?.ifBlank { null }
+                )
+                val now = System.currentTimeMillis()
+                val dedupKey = buildSplitDedupKey(listOf(normalizedSplit))
+                val lastInsertedAt = recentInsertTimestamps[dedupKey] ?: 0L
+                if (now - lastInsertedAt < insertDedupWindowMs) {
+                    Log.d("VaultaCloudSync", "Suppressed duplicate insertSharedSplit within ${insertDedupWindowMs}ms")
+                    return@withLock true
+                }
+                recentInsertTimestamps[dedupKey] = now
+
+                sharedSplitDao.insertSharedSplit(normalizedSplit)
+                pushSharedSplitToCloud(normalizedSplit)
+                recomputeAndPersistBalance()
+                true
+            } catch (e: Exception) {
+                Log.e("VaultaCloudSync", "Error inserting shared split: ${e.message}", e)
+                false
+            }
         }
     }
 
     override suspend fun insertSharedSplits(splits: List<SharedSplitEntity>): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val normalizedSplits = splits.map { s ->
-                s.copy(
-                    counterpartyContact = normalizeContactForSync(s.counterpartyContact) ?: s.counterpartyContact?.trim()?.ifBlank { null }
-                )
+        repoWriteMutex.withLock {
+            try {
+                if (splits.isEmpty()) return@withLock true
+                val normalizedSplits = splits.map { s ->
+                    s.copy(
+                        counterpartyContact = normalizeContactForSync(s.counterpartyContact) ?: s.counterpartyContact?.trim()?.ifBlank { null }
+                    )
+                }
+                val now = System.currentTimeMillis()
+                val dedupKey = buildSplitDedupKey(normalizedSplits)
+                val lastInsertedAt = recentInsertTimestamps[dedupKey] ?: 0L
+                if (now - lastInsertedAt < insertDedupWindowMs) {
+                    Log.d("VaultaCloudSync", "Suppressed duplicate insertSharedSplits within ${insertDedupWindowMs}ms")
+                    return@withLock true
+                }
+                recentInsertTimestamps[dedupKey] = now
+
+                sharedSplitDao.insertSharedSplits(normalizedSplits)
+                for (split in normalizedSplits) {
+                    pushSharedSplitToCloud(split)
+                }
+                recomputeAndPersistBalance()
+                true
+            } catch (e: Exception) {
+                Log.e("VaultaCloudSync", "Error inserting shared splits: ${e.message}", e)
+                false
             }
-            sharedSplitDao.insertSharedSplits(normalizedSplits)
-            for (split in normalizedSplits) {
-                pushSharedSplitToCloud(split)
-            }
-            recomputeAndPersistBalance()
-            true
-        } catch (e: Exception) {
-            Log.e("VaultaCloudSync", "Error inserting shared splits: ${e.message}", e)
-            false
         }
     }
 
     override suspend fun updateSharedSplit(split: SharedSplitEntity): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val normalizedSplit = split.copy(
-                counterpartyContact = normalizeContactForSync(split.counterpartyContact) ?: split.counterpartyContact?.trim()?.ifBlank { null }
-            )
-            sharedSplitDao.updateSharedSplit(normalizedSplit)
-            pushSharedSplitToCloud(normalizedSplit)
-            recomputeAndPersistBalance()
-            true
-        } catch (e: Exception) {
-            Log.e("VaultaCloudSync", "Error updating shared split: ${e.message}", e)
-            false
+        repoWriteMutex.withLock {
+            try {
+                val normalizedSplit = split.copy(
+                    counterpartyContact = normalizeContactForSync(split.counterpartyContact) ?: split.counterpartyContact?.trim()?.ifBlank { null }
+                )
+                sharedSplitDao.updateSharedSplit(normalizedSplit)
+                pushSharedSplitToCloud(normalizedSplit)
+                recomputeAndPersistBalance()
+                true
+            } catch (e: Exception) {
+                Log.e("VaultaCloudSync", "Error updating shared split: ${e.message}", e)
+                false
+            }
         }
     }
 
     override suspend fun settleSharedSplit(id: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val now = System.currentTimeMillis()
-            sharedSplitDao.updateStatus(id, "SETTLED")
-            val split = sharedSplitDao.getSharedSplitById(id)
-            if (SupabaseClientProvider.isConfigured()) {
-                val authUid = ensureAuthenticatedSession()
-                if (!authUid.isNullOrBlank()) {
-                    try {
-                        val payload = buildJsonObject {
-                            put("is_settled", true)
-                            put("settled_at", now)
-                        }
-                        SupabaseClientProvider.client.from("shared_splits").update(payload) {
-                            filter {
-                                eq("id", id)
+        repoWriteMutex.withLock {
+            try {
+                val existing = sharedSplitDao.getSharedSplitById(id)
+                if (existing == null || existing.status.equals("SETTLED", ignoreCase = true)) {
+                    return@withLock true
+                }
+                val now = System.currentTimeMillis()
+                sharedSplitDao.updateStatus(id, "SETTLED")
+                val split = sharedSplitDao.getSharedSplitById(id)
+                if (SupabaseClientProvider.isConfigured()) {
+                    val authUid = ensureAuthenticatedSession()
+                    if (!authUid.isNullOrBlank()) {
+                        try {
+                            val payload = buildJsonObject {
+                                put("is_settled", true)
+                                put("settled_at", now)
                             }
-                        }
-                    } catch (e: Exception) {
-                        if (isSchemaColumnMismatchError(e)) {
-                            try {
-                                val legacyPayload = buildJsonObject {
-                                    put("status", "SETTLED")
+                            SupabaseClientProvider.client.from("shared_splits").update(payload) {
+                                filter {
+                                    eq("id", id)
                                 }
-                                SupabaseClientProvider.client.from("shared_splits").update(legacyPayload) {
-                                    filter { eq("id", id) }
-                                }
-                            } catch (le: Exception) {
-                                Log.e("VaultaSync", "Failed legacy shared_splits settle update for $id: ${le.message}", le)
                             }
-                        } else {
-                            Log.e("VaultaSync", "Error updating settled status on shared_splits $id, falling back to upsert: ${e.message}", e)
-                            if (split != null) {
-                                pushSharedSplitToCloud(split)
+                        } catch (e: Exception) {
+                            if (isSchemaColumnMismatchError(e)) {
+                                try {
+                                    val legacyPayload = buildJsonObject {
+                                        put("status", "SETTLED")
+                                    }
+                                    SupabaseClientProvider.client.from("shared_splits").update(legacyPayload) {
+                                        filter { eq("id", id) }
+                                    }
+                                } catch (le: Exception) {
+                                    Log.e("VaultaSync", "Failed legacy shared_splits settle update for $id: ${le.message}", le)
+                                }
+                            } else {
+                                Log.e("VaultaSync", "Error updating settled status on shared_splits $id, falling back to upsert: ${e.message}", e)
+                                if (split != null) {
+                                    pushSharedSplitToCloud(split)
+                                }
                             }
                         }
                     }
                 }
+                recomputeAndPersistBalance()
+                true
+            } catch (e: Exception) {
+                Log.e("VaultaSync", "Error settling shared split $id: ${e.message}", e)
+                false
             }
-            recomputeAndPersistBalance()
-            true
-        } catch (e: Exception) {
-            Log.e("VaultaSync", "Error settling shared split $id: ${e.message}", e)
-            false
         }
     }
 
     override suspend fun deleteSharedSplit(id: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            sharedSplitDao.deleteSharedSplitById(id)
-            if (SupabaseClientProvider.isConfigured()) {
-                val authUid = ensureAuthenticatedSession()
-                if (!authUid.isNullOrBlank()) {
-                    try {
-                        SupabaseClientProvider.client.from("shared_splits").delete {
-                            filter {
-                                eq("id", id)
+        repoWriteMutex.withLock {
+            try {
+                sharedSplitDao.deleteSharedSplitById(id)
+                if (SupabaseClientProvider.isConfigured()) {
+                    val authUid = ensureAuthenticatedSession()
+                    if (!authUid.isNullOrBlank()) {
+                        try {
+                            SupabaseClientProvider.client.from("shared_splits").delete {
+                                filter {
+                                    eq("id", id)
+                                }
                             }
+                        } catch (e: Exception) {
+                            Log.e("VaultaSync", "Failed deleting remote shared split $id: ${e.message}", e)
                         }
-                    } catch (e: Exception) {
-                        Log.e("VaultaSync", "Failed deleting remote shared split $id: ${e.message}", e)
                     }
                 }
+                recomputeAndPersistBalance()
+                true
+            } catch (e: Exception) {
+                Log.e("VaultaSync", "Error deleting shared split $id: ${e.message}", e)
+                false
             }
-            recomputeAndPersistBalance()
-            true
-        } catch (e: Exception) {
-            Log.e("VaultaSync", "Error deleting shared split $id: ${e.message}", e)
-            false
         }
     }
 
@@ -1348,107 +1428,135 @@ class ExpenseRepositoryImpl @Inject constructor(
     }
 
     override suspend fun insertCreditOwe(entry: com.waleed.vaulta.android.data.model.CreditOweEntity): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val normalizedEntry = entry.copy(
-                counterpartyContact = normalizeContactForSync(entry.counterpartyContact) ?: entry.counterpartyContact?.trim()?.ifBlank { null }
-            )
-            creditOweDao.insertCreditOwe(normalizedEntry)
-            pushCreditOweToCloud(normalizedEntry)
-            recomputeAndPersistBalance()
-            true
-        } catch (e: Exception) {
-            Log.e("VaultaSync", "Error inserting credit_owe: ${e.message}", e)
-            false
+        repoWriteMutex.withLock {
+            try {
+                if (creditOweDao.getCreditOweById(entry.id) != null) {
+                    return@withLock true
+                }
+                val normalizedEntry = entry.copy(
+                    counterpartyContact = normalizeContactForSync(entry.counterpartyContact) ?: entry.counterpartyContact?.trim()?.ifBlank { null }
+                )
+                val now = System.currentTimeMillis()
+                val dedupKey = buildCreditOweDedupKey(normalizedEntry)
+                val lastInsertedAt = recentInsertTimestamps[dedupKey] ?: 0L
+                if (now - lastInsertedAt < insertDedupWindowMs) {
+                    Log.d("VaultaSync", "Suppressed duplicate insertCreditOwe within ${insertDedupWindowMs}ms")
+                    return@withLock true
+                }
+                recentInsertTimestamps[dedupKey] = now
+
+                creditOweDao.insertCreditOwe(normalizedEntry)
+                pushCreditOweToCloud(normalizedEntry)
+                recomputeAndPersistBalance()
+                true
+            } catch (e: Exception) {
+                Log.e("VaultaSync", "Error inserting credit_owe: ${e.message}", e)
+                false
+            }
         }
     }
 
     override suspend fun updateCreditOwe(entry: com.waleed.vaulta.android.data.model.CreditOweEntity): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val normalizedEntry = entry.copy(
-                counterpartyContact = normalizeContactForSync(entry.counterpartyContact) ?: entry.counterpartyContact?.trim()?.ifBlank { null }
-            )
-            creditOweDao.updateCreditOwe(normalizedEntry)
-            pushCreditOweToCloud(normalizedEntry)
-            recomputeAndPersistBalance()
-            true
-        } catch (e: Exception) {
-            Log.e("VaultaSync", "Error updating credit_owe: ${e.message}", e)
-            false
+        repoWriteMutex.withLock {
+            try {
+                val normalizedEntry = entry.copy(
+                    counterpartyContact = normalizeContactForSync(entry.counterpartyContact) ?: entry.counterpartyContact?.trim()?.ifBlank { null }
+                )
+                creditOweDao.updateCreditOwe(normalizedEntry)
+                pushCreditOweToCloud(normalizedEntry)
+                recomputeAndPersistBalance()
+                true
+            } catch (e: Exception) {
+                Log.e("VaultaSync", "Error updating credit_owe: ${e.message}", e)
+                false
+            }
         }
     }
 
     override suspend fun settleCreditOwe(id: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val now = System.currentTimeMillis()
-            creditOweDao.updateStatus(id, "SETTLED", now)
-            val entry = creditOweDao.getCreditOweById(id)
-            if (SupabaseClientProvider.isConfigured()) {
-                val authUid = ensureAuthenticatedSession()
-                if (!authUid.isNullOrBlank()) {
-                    val client = SupabaseClientProvider.client
-                    try {
-                        val payload = buildJsonObject {
-                            put("is_settled", true)
-                            put("settled_at", now)
-                        }
-                        client.from("credit_owe").update(payload) {
-                            filter {
-                                eq("id", id)
+        repoWriteMutex.withLock {
+            try {
+                val existing = creditOweDao.getCreditOweById(id)
+                if (existing == null || existing.status.equals("SETTLED", ignoreCase = true)) {
+                    return@withLock true
+                }
+                val now = System.currentTimeMillis()
+                creditOweDao.updateStatus(id, "SETTLED", now)
+                val entry = creditOweDao.getCreditOweById(id)
+                if (SupabaseClientProvider.isConfigured()) {
+                    val authUid = ensureAuthenticatedSession()
+                    if (!authUid.isNullOrBlank()) {
+                        val client = SupabaseClientProvider.client
+                        try {
+                            val payload = buildJsonObject {
+                                put("is_settled", true)
+                                put("settled_at", now)
                             }
-                        }
-                    } catch (e: Exception) {
-                        if (isSchemaColumnMismatchError(e)) {
-                            try {
-                                val legacyPayload = buildJsonObject {
-                                    put("status", "SETTLED")
-                                    put("settled_at", now)
+                            client.from("credit_owe").update(payload) {
+                                filter {
+                                    eq("id", id)
                                 }
-                                client.from("credit_owe").update(legacyPayload) {
-                                    filter { eq("id", id) }
-                                }
-                            } catch (le: Exception) {
-                                Log.e("VaultaSync", "Failed legacy credit_owe settle update $id: ${le.message}", le)
                             }
-                        } else {
-                            Log.e("VaultaSync", "Error updating settled status on credit_owe $id, falling back to upsert: ${e.message}", e)
-                            if (entry != null) {
-                                pushCreditOweToCloud(entry)
+                        } catch (e: Exception) {
+                            if (isSchemaColumnMismatchError(e)) {
+                                try {
+                                    val legacyPayload = buildJsonObject {
+                                        put("status", "SETTLED")
+                                        put("settled_at", now)
+                                    }
+                                    client.from("credit_owe").update(legacyPayload) {
+                                        filter { eq("id", id) }
+                                    }
+                                } catch (le: Exception) {
+                                    Log.e("VaultaSync", "Failed legacy credit_owe settle update $id: ${le.message}", le)
+                                }
+                            } else {
+                                Log.e("VaultaSync", "Error updating settled status on credit_owe $id, falling back to upsert: ${e.message}", e)
+                                if (entry != null) {
+                                    pushCreditOweToCloud(entry)
+                                }
                             }
                         }
                     }
                 }
+                recomputeAndPersistBalance()
+                true
+            } catch (e: Exception) {
+                Log.e("VaultaSync", "Error settling credit_owe $id: ${e.message}", e)
+                false
             }
-            recomputeAndPersistBalance()
-            true
-        } catch (e: Exception) {
-            Log.e("VaultaSync", "Error settling credit_owe $id: ${e.message}", e)
-            false
         }
     }
 
     override suspend fun deleteCreditOwe(id: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            creditOweDao.deleteCreditOweById(id)
-            if (SupabaseClientProvider.isConfigured()) {
-                val authUid = ensureAuthenticatedSession()
-                if (!authUid.isNullOrBlank()) {
-                    try {
-                        val client = SupabaseClientProvider.client
-                        client.from("credit_owe").delete {
-                            filter {
-                                eq("id", id)
+        repoWriteMutex.withLock {
+            try {
+                val existing = creditOweDao.getCreditOweById(id)
+                if (existing != null) {
+                    recentInsertTimestamps.remove(buildCreditOweDedupKey(existing))
+                }
+                creditOweDao.deleteCreditOweById(id)
+                if (SupabaseClientProvider.isConfigured()) {
+                    val authUid = ensureAuthenticatedSession()
+                    if (!authUid.isNullOrBlank()) {
+                        try {
+                            val client = SupabaseClientProvider.client
+                            client.from("credit_owe").delete {
+                                filter {
+                                    eq("id", id)
+                                }
                             }
+                        } catch (e: Exception) {
+                            Log.e("VaultaSync", "Failed deleting remote credit_owe $id: ${e.message}", e)
                         }
-                    } catch (e: Exception) {
-                        Log.e("VaultaSync", "Failed deleting remote credit_owe $id: ${e.message}", e)
                     }
                 }
+                recomputeAndPersistBalance()
+                true
+            } catch (e: Exception) {
+                Log.e("VaultaSync", "Error deleting credit_owe $id: ${e.message}", e)
+                false
             }
-            recomputeAndPersistBalance()
-            true
-        } catch (e: Exception) {
-            Log.e("VaultaSync", "Error deleting credit_owe $id: ${e.message}", e)
-            false
         }
     }
 

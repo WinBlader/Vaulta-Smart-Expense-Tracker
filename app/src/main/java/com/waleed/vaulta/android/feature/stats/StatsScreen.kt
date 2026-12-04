@@ -167,6 +167,7 @@ fun StatsScreen(
     }
 
     if (pendingDeleteExpense != null) {
+        var isSubmittingDelete by remember(pendingDeleteExpense) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { pendingDeleteExpense = null },
             title = {
@@ -187,10 +188,16 @@ fun StatsScreen(
             confirmButton = {
                 Button(
                     onClick = {
+                        if (isSubmittingDelete) return@Button
+                        isSubmittingDelete = true
                         pendingDeleteExpense?.let { viewModel.deleteItem(it) }
                         pendingDeleteExpense = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Red),
+                    enabled = !isSubmittingDelete,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Red,
+                        disabledContainerColor = Red.copy(alpha = 0.6f)
+                    ),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
@@ -310,22 +317,27 @@ fun StatsScreen(
             }
         }
 
+        var lastSettleClickMs by remember { mutableStateOf(0L) }
         val handleSettleClick: (ExpenseEntity) -> Unit = { item ->
-            if (item.uuid.startsWith("co_")) {
-                val realId = item.uuid.removePrefix("co_")
-                viewModel.settleCreditOwe(realId)
-            } else if (item.uuid.startsWith("sp_")) {
-                val realId = item.uuid.removePrefix("sp_")
-                scope.launch {
-                    val allSplits = viewModel.sharedSplits.value
-                    val targetSplit = allSplits.firstOrNull { it.id == realId }
-                    val groupSplits = if (targetSplit?.groupId != null) {
-                        allSplits.filter { it.groupId == targetSplit.groupId && it.status.equals("PENDING", ignoreCase = true) }
-                    } else {
-                        listOfNotNull(targetSplit?.takeIf { it.status.equals("PENDING", ignoreCase = true) })
-                    }
-                    if (groupSplits.isNotEmpty()) {
-                        pendingSettleSplitGroup = Pair(targetSplit?.title ?: item.title, groupSplits)
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastSettleClickMs >= 600L) {
+                lastSettleClickMs = now
+                if (item.uuid.startsWith("co_")) {
+                    val realId = item.uuid.removePrefix("co_")
+                    viewModel.settleCreditOwe(realId)
+                } else if (item.uuid.startsWith("sp_")) {
+                    val realId = item.uuid.removePrefix("sp_")
+                    scope.launch {
+                        val allSplits = viewModel.sharedSplits.value
+                        val targetSplit = allSplits.firstOrNull { it.id == realId }
+                        val groupSplits = if (targetSplit?.groupId != null) {
+                            allSplits.filter { it.groupId == targetSplit.groupId && it.status.equals("PENDING", ignoreCase = true) }
+                        } else {
+                            listOfNotNull(targetSplit?.takeIf { it.status.equals("PENDING", ignoreCase = true) })
+                        }
+                        if (groupSplits.isNotEmpty()) {
+                            pendingSettleSplitGroup = Pair(targetSplit?.title ?: item.title, groupSplits)
+                        }
                     }
                 }
             }

@@ -66,6 +66,7 @@ fun AddCreditOweDialog(
     var isSearchingUsers by remember { mutableStateOf(false) }
 
     var showContactPicker by remember { mutableStateOf(false) }
+    var isSubmitting by remember(initialEntity) { mutableStateOf(false) }
 
     val contactsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -446,13 +447,23 @@ fun AddCreditOweDialog(
                 if (initialEntity != null && initialEntity.status.equals("PENDING", ignoreCase = true) && onSettle != null) {
                     Button(
                         onClick = {
-                            onSettle()
-                            onDismiss()
+                            if (isSubmitting) return@Button
+                            isSubmitting = true
+                            try {
+                                onSettle()
+                                onDismiss()
+                            } catch (_: Exception) {
+                                isSubmitting = false
+                            }
                         },
+                        enabled = !isSubmitting,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(44.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF10B981),
+                            disabledContainerColor = Color(0xFF10B981).copy(alpha = 0.6f)
+                        ),
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Text("Settle Up", fontWeight = FontWeight.Bold, color = Color.White)
@@ -481,9 +492,15 @@ fun AddCreditOweDialog(
                     }
                     Button(
                         onClick = {
+                            if (isSubmitting) return@Button
+                            isSubmitting = true
                             val parsedAmount = amount.toDoubleOrNull() ?: 0.0
-                            if (parsedAmount > 0 && personName.isNotBlank()) {
-                                val typeStr = if (isSomeoneOwesYou) "CREDIT" else "OWE"
+                            if (parsedAmount <= 0 || personName.isBlank()) {
+                                isSubmitting = false
+                                return@Button
+                            }
+                            val typeStr = if (isSomeoneOwesYou) "CREDIT" else "OWE"
+                            try {
                                 onSave(
                                     personName.trim(),
                                     parsedAmount,
@@ -492,14 +509,17 @@ fun AddCreditOweDialog(
                                     if (personContact.contains("*")) null else personContact.trim().ifBlank { null },
                                     counterpartyId
                                 )
+                            } catch (_: Exception) {
+                                isSubmitting = false
                             }
                         },
-                        enabled = personName.isNotBlank() && (amount.toDoubleOrNull() ?: 0.0) > 0,
+                        enabled = !isSubmitting && personName.isNotBlank() && (amount.toDoubleOrNull() ?: 0.0) > 0,
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFF59E0B)
+                            containerColor = Color(0xFFF59E0B),
+                            disabledContainerColor = Color(0xFFF59E0B).copy(alpha = 0.6f)
                         ),
                         shape = RoundedCornerShape(10.dp)
                     ) {

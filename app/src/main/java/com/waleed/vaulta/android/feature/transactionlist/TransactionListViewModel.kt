@@ -14,7 +14,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Calendar
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 data class FilterParams(
@@ -53,6 +56,24 @@ class TransactionListViewModel @Inject constructor(
 
     private val _filterParams = MutableStateFlow(FilterParams())
     val currentUser = sessionManager.currentUser
+    private val operationMutex = Mutex()
+    private val inFlightKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private fun launchGuarded(
+        key: String,
+        block: suspend () -> Unit
+    ) {
+        if (!inFlightKeys.add(key)) return
+        viewModelScope.launch {
+            try {
+                operationMutex.withLock {
+                    block()
+                }
+            } finally {
+                inFlightKeys.remove(key)
+            }
+        }
+    }
 
     val uiState: StateFlow<TransactionListUiState> = combine(
         expenseRepository.getUnifiedTransactions(),
@@ -192,14 +213,14 @@ class TransactionListViewModel @Inject constructor(
                 _filterParams.value = FilterParams()
             }
             is TransactionListUiEvent.OnDeleteTransaction -> {
-                viewModelScope.launch {
+                launchGuarded("delete_exp_${event.expense.uuid}_${event.expense.id}") {
                     val success = expenseRepository.deleteExpense(event.expense)
                     if (success) {
                         com.waleed.vaulta.android.widget.VaultaSnackbarController.show(
                             message = "Transaction deleted",
                             actionLabel = "UNDO",
                             onAction = {
-                                viewModelScope.launch {
+                                launchGuarded("undo_exp_${event.expense.uuid}_${event.expense.id}") {
                                     expenseRepository.insertExpense(event.expense)
                                 }
                             },
@@ -209,7 +230,7 @@ class TransactionListViewModel @Inject constructor(
                 }
             }
             is TransactionListUiEvent.OnUpdateTransaction -> {
-                viewModelScope.launch {
+                launchGuarded("update_exp_${event.expense.uuid}_${event.expense.id}") {
                     val success = expenseRepository.updateExpense(event.expense)
                     if (success) {
                         com.waleed.vaulta.android.widget.VaultaSnackbarController.show(
@@ -228,7 +249,7 @@ class TransactionListViewModel @Inject constructor(
     }
 
     fun settleSharedSplit(id: String) {
-        viewModelScope.launch {
+        launchGuarded("settle_sp_$id") {
             val success = expenseRepository.settleSharedSplit(id)
             if (success) {
                 com.waleed.vaulta.android.widget.VaultaSnackbarController.show(
@@ -240,7 +261,7 @@ class TransactionListViewModel @Inject constructor(
     }
 
     fun settleAllInSplitGroup(groupId: String) {
-        viewModelScope.launch {
+        launchGuarded("settle_sp_group_$groupId") {
             val allSplits = uiState.value.sharedSplits
             val groupSplits = allSplits.filter { (it.groupId == groupId) && it.status.equals("PENDING", ignoreCase = true) }
             for (split in groupSplits) {
@@ -258,7 +279,7 @@ class TransactionListViewModel @Inject constructor(
     }
 
     fun settleSplitCustom(splitsToSettle: List<com.waleed.vaulta.android.data.model.SharedSplitEntity>, customAmounts: Map<String, Double>) {
-        viewModelScope.launch {
+        launchGuarded("settle_sp_custom") {
             for (split in splitsToSettle) {
                 val customAmt = customAmounts[split.id]
                 if (customAmt != null && customAmt < split.splitAmount && customAmt > 0) {
@@ -284,7 +305,7 @@ class TransactionListViewModel @Inject constructor(
     }
 
     fun deleteSharedSplit(id: String) {
-        viewModelScope.launch {
+        launchGuarded("delete_sp_$id") {
             val success = expenseRepository.deleteSharedSplit(id)
             if (success) {
                 com.waleed.vaulta.android.widget.VaultaSnackbarController.show(
@@ -296,13 +317,13 @@ class TransactionListViewModel @Inject constructor(
     }
 
     fun updateSharedSplit(split: com.waleed.vaulta.android.data.model.SharedSplitEntity) {
-        viewModelScope.launch {
+        launchGuarded("update_sp_${split.id}") {
             expenseRepository.updateSharedSplit(split)
         }
     }
 
     fun settleCreditOwe(id: String) {
-        viewModelScope.launch {
+        launchGuarded("settle_co_$id") {
             val success = expenseRepository.settleCreditOwe(id)
             if (success) {
                 com.waleed.vaulta.android.widget.VaultaSnackbarController.show(
@@ -314,7 +335,7 @@ class TransactionListViewModel @Inject constructor(
     }
 
     fun updateCreditOwe(entry: com.waleed.vaulta.android.data.model.CreditOweEntity) {
-        viewModelScope.launch {
+        launchGuarded("update_co_${entry.id}") {
             expenseRepository.updateCreditOwe(entry)
             com.waleed.vaulta.android.widget.VaultaSnackbarController.show(
                 message = "Credit/Owe updated",
@@ -324,7 +345,7 @@ class TransactionListViewModel @Inject constructor(
     }
 
     fun deleteCreditOwe(id: String) {
-        viewModelScope.launch {
+        launchGuarded("delete_co_$id") {
             val success = expenseRepository.deleteCreditOwe(id)
             if (success) {
                 com.waleed.vaulta.android.widget.VaultaSnackbarController.show(

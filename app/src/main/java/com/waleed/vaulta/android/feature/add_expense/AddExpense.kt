@@ -2,6 +2,7 @@
 
 package com.waleed.vaulta.android.feature.add_expense
 
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -80,6 +82,8 @@ fun AddExpense(
     viewModel: AddExpenseViewModel = hiltViewModel()
 ) {
     val menuExpanded = remember { mutableStateOf(false) }
+    val isVmSubmitting by viewModel.isSubmittingState.collectAsState()
+    val submitFailureNonce by viewModel.submitFailureNonce.collectAsState()
     LaunchedEffect(Unit) {
         viewModel.navigationEvent.collect { event ->
             when (event) {
@@ -128,13 +132,19 @@ fun AddExpense(
                 )
 
             }
-            DataForm(modifier = Modifier.constrainAs(card) {
-                top.linkTo(nameRow.bottom)
-                start.linkTo(parent.start)
-                end.linkTo(parent.end)
-            }, onAddExpenseClick = {
-                viewModel.onEvent(AddExpenseUiEvent.OnAddExpenseClicked(it))
-            }, isIncome)
+            DataForm(
+                modifier = Modifier.constrainAs(card) {
+                    top.linkTo(nameRow.bottom)
+                    start.linkTo(parent.start)
+                    end.linkTo(parent.end)
+                },
+                onAddExpenseClick = {
+                    viewModel.onEvent(AddExpenseUiEvent.OnAddExpenseClicked(it))
+                },
+                isIncome = isIncome,
+                isSubmittingFromVm = isVmSubmitting,
+                submitFailureNonce = submitFailureNonce
+            )
         }
     }
 }
@@ -143,8 +153,17 @@ fun AddExpense(
 fun DataForm(
     modifier: Modifier,
     onAddExpenseClick: (model: ExpenseEntity) -> Unit,
-    isIncome: Boolean
+    isIncome: Boolean,
+    isSubmittingFromVm: Boolean = false,
+    submitFailureNonce: Int = 0
 ) {
+    val context = LocalContext.current
+    var isSubmitting by remember { mutableStateOf(false) }
+    LaunchedEffect(submitFailureNonce) {
+        if (submitFailureNonce > 0) {
+            isSubmitting = false
+        }
+    }
 
     val defaultCategory = if (isIncome) "Salary" else "Grocery"
     var isCustomName by remember { mutableStateOf(false) }
@@ -436,9 +455,18 @@ fun DataForm(
         Spacer(modifier = Modifier.size(24.dp))
 
         val buttonColor = if (isIncome) Color(0xFF2E7D32) else Color(0xFFD32F2F)
+        val buttonEnabled = !isSubmitting && !isSubmittingFromVm
 
         Button(
             onClick = {
+                if (isSubmitting || isSubmittingFromVm) return@Button
+                isSubmitting = true
+                val parsedAmount = amount.value.toDoubleOrNull()
+                if (parsedAmount == null || parsedAmount <= 0.0) {
+                    Toast.makeText(context, "Please enter a valid amount greater than zero", Toast.LENGTH_SHORT).show()
+                    isSubmitting = false
+                    return@Button
+                }
                 val finalDate = if (date.longValue <= 0L) System.currentTimeMillis() else date.longValue
                 val finalName = if (isCustomName) {
                     if (customNameText.isNotBlank()) customNameText.trim() else (if (isIncome) "Income" else "Expense")
@@ -448,18 +476,26 @@ fun DataForm(
                 val model = ExpenseEntity(
                     id = null,
                     title = finalName,
-                    amount = amount.value.toDoubleOrNull() ?: 0.0,
+                    amount = parsedAmount,
                     date = Utils.formatDateToHumanReadableForm(finalDate),
                     type = type.value,
                     note = note.value.trim().ifBlank { null }
                 )
-                onAddExpenseClick(model)
+                try {
+                    onAddExpenseClick(model)
+                } catch (_: Exception) {
+                    isSubmitting = false
+                }
             },
+            enabled = buttonEnabled,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp),
             shape = RoundedCornerShape(8.dp),
-            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = buttonColor)
+            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                containerColor = buttonColor,
+                disabledContainerColor = buttonColor.copy(alpha = 0.6f)
+            )
         ) {
             ExpenseTextView(
                 text = "Add ${if (isIncome) "Income" else "Expense"}",

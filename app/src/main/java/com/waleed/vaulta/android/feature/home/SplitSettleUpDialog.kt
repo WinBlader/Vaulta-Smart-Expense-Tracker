@@ -49,6 +49,7 @@ fun SplitSettleUpDialog(
     var customAmounts by remember {
         mutableStateOf(pendingSplits.associate { it.id to it.splitAmount.toString() })
     }
+    var isSubmitting by remember(pendingSplits) { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -249,18 +250,28 @@ fun SplitSettleUpDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
-                            if (mode == "ALL") {
-                                onSettleAll()
-                            } else {
-                                val selectedList = pendingSplits.filter { selectedIds.contains(it.id) }
-                                val parsedAmounts = selectedList.associate {
-                                    it.id to (customAmounts[it.id]?.toDoubleOrNull() ?: it.splitAmount)
+                            if (isSubmitting) return@Button
+                            isSubmitting = true
+                            try {
+                                if (mode == "ALL") {
+                                    onSettleAll()
+                                } else {
+                                    val selectedList = pendingSplits.filter { selectedIds.contains(it.id) }
+                                    val parsedAmounts = selectedList.associate {
+                                        it.id to (customAmounts[it.id]?.toDoubleOrNull() ?: it.splitAmount)
+                                    }
+                                    onSettleCustom(selectedList, parsedAmounts)
                                 }
-                                onSettleCustom(selectedList, parsedAmounts)
+                                onDismiss()
+                            } catch (_: Exception) {
+                                isSubmitting = false
                             }
-                            onDismiss()
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                        enabled = !isSubmitting,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF10B981),
+                            disabledContainerColor = Color(0xFF10B981).copy(alpha = 0.6f)
+                        ),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text("Confirm Settle", color = Color.White, fontWeight = FontWeight.Bold)
@@ -304,6 +315,7 @@ fun SplitDetailsEditDialog(
 
     val parsedShare = shareInput.toDoubleOrNull() ?: 0.0
     val isValid = titleInput.isNotBlank() && parsedShare > 0.0 && personInput.isNotBlank()
+    var isSubmitting by remember(targetSplit) { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -457,12 +469,22 @@ fun SplitDetailsEditDialog(
                 if (isPending) {
                     Button(
                         onClick = {
-                            onOpenSettleDialog()
+                            if (isSubmitting) return@Button
+                            isSubmitting = true
+                            try {
+                                onOpenSettleDialog()
+                            } catch (_: Exception) {
+                                isSubmitting = false
+                            }
                         },
+                        enabled = !isSubmitting,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(44.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF10B981),
+                            disabledContainerColor = Color(0xFF10B981).copy(alpha = 0.6f)
+                        ),
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Text(
@@ -498,7 +520,13 @@ fun SplitDetailsEditDialog(
                     if (isCreator) {
                         Button(
                             onClick = {
-                                if (isValid) {
+                                if (isSubmitting) return@Button
+                                isSubmitting = true
+                                if (!isValid) {
+                                    isSubmitting = false
+                                    return@Button
+                                }
+                                try {
                                     onSave(
                                         targetSplit.copy(
                                             title = titleInput.trim(),
@@ -507,13 +535,18 @@ fun SplitDetailsEditDialog(
                                             notes = notesInput.trim().ifBlank { null }
                                         )
                                     )
+                                } catch (_: Exception) {
+                                    isSubmitting = false
                                 }
                             },
-                            enabled = isValid,
+                            enabled = isValid && !isSubmitting,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(44.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B)),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFF59E0B),
+                                disabledContainerColor = Color(0xFFF59E0B).copy(alpha = 0.6f)
+                            ),
                             shape = RoundedCornerShape(10.dp)
                         ) {
                             Text(

@@ -186,10 +186,7 @@ fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltView
             onSearchUsers = { query -> viewModel.searchVaultaUsers(query) },
             onDismiss = { showSplitBillDialog = false },
             onSaveSplits = { splits, creatorExpense ->
-                viewModel.insertSharedSplits(splits)
-                if (creatorExpense != null) {
-                    viewModel.insertExpense(creatorExpense)
-                }
+                viewModel.saveSplitBill(splits, creatorExpense)
                 showSplitBillDialog = false
             }
         )
@@ -209,6 +206,7 @@ fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltView
     }
 
     if (pendingDeleteExpense != null) {
+        var isSubmittingDelete by remember(pendingDeleteExpense) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { pendingDeleteExpense = null },
             title = {
@@ -229,10 +227,16 @@ fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltView
             confirmButton = {
                 Button(
                     onClick = {
+                        if (isSubmittingDelete) return@Button
+                        isSubmittingDelete = true
                         pendingDeleteExpense?.let { viewModel.deleteItem(it) }
                         pendingDeleteExpense = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Red),
+                    enabled = !isSubmittingDelete,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Red,
+                        disabledContainerColor = Red.copy(alpha = 0.6f)
+                    ),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
@@ -253,6 +257,7 @@ fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltView
     }
 
     if (pendingSettleCreditOweId != null) {
+        var isSubmittingSettle by remember(pendingSettleCreditOweId) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { pendingSettleCreditOweId = null },
             title = {
@@ -273,10 +278,16 @@ fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltView
             confirmButton = {
                 Button(
                     onClick = {
+                        if (isSubmittingSettle) return@Button
+                        isSubmittingSettle = true
                         pendingSettleCreditOweId?.let { viewModel.settleCreditOwe(it) }
                         pendingSettleCreditOweId = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                    enabled = !isSubmittingSettle,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF10B981),
+                        disabledContainerColor = Color(0xFF10B981).copy(alpha = 0.6f)
+                    ),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
@@ -1262,13 +1273,20 @@ fun TransactionItem(
                 maxLines = 1
             )
             if (showSettleUp && onSettleUp != null) {
+                var lastSettleClickMs by remember { mutableStateOf(0L) }
                 Spacer(modifier = Modifier.height(4.dp))
                 Box(
                     modifier = Modifier
                         .wrapContentWidth()
                         .clip(RoundedCornerShape(6.dp))
                         .background(Color(0xFF10B981))
-                        .clickable { onSettleUp() }
+                        .clickable {
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - lastSettleClickMs >= 600L) {
+                                lastSettleClickMs = now
+                                onSettleUp()
+                            }
+                        }
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
@@ -1319,6 +1337,7 @@ fun SetCurrentBalanceDialog(
     }
 
     val currencySymbol = CurrencyManager.getSelectedCurrencySymbol()
+    var isSubmitting by remember(currentBalance) { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1362,10 +1381,24 @@ fun SetCurrentBalanceDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val parsed = balanceInput.toDoubleOrNull() ?: currentBalance
-                    onSave(parsed)
+                    if (isSubmitting) return@Button
+                    isSubmitting = true
+                    val parsed = balanceInput.toDoubleOrNull()
+                    if (parsed == null) {
+                        isSubmitting = false
+                        return@Button
+                    }
+                    try {
+                        onSave(parsed)
+                    } catch (_: Exception) {
+                        isSubmitting = false
+                    }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Zinc),
+                enabled = !isSubmitting,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Zinc,
+                    disabledContainerColor = Zinc.copy(alpha = 0.6f)
+                ),
                 shape = RoundedCornerShape(8.dp)
             ) {
                 Text("Save", fontWeight = FontWeight.Bold, color = Color.White)

@@ -82,6 +82,7 @@ fun EditTransactionDialog(
     }
     var showDatePicker by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isSubmitting by remember(item) { mutableStateOf(false) }
 
     val currentCurrency by CurrencyManager.selectedCurrency.collectAsState()
 
@@ -399,14 +400,18 @@ fun EditTransactionDialog(
                 // Action Buttons
                 Button(
                     onClick = {
+                        if (isSubmitting) return@Button
+                        isSubmitting = true
                         val parsedAmount = amount.trim().toDoubleOrNull()
                         if (parsedAmount == null || parsedAmount <= 0.0) {
                             errorMessage = "Please enter a valid amount greater than zero."
+                            isSubmitting = false
                             return@Button
                         }
                         val cleanTitle = title.trim()
                         if (cleanTitle.isBlank()) {
                             errorMessage = "Please enter a transaction title."
+                            isSubmitting = false
                             return@Button
                         }
 
@@ -417,13 +422,21 @@ fun EditTransactionDialog(
                             date = Utils.formatDateToHumanReadableForm(dateMillis),
                             note = note.trim().ifBlank { null }
                         )
-                        onSave(updatedEntity)
+                        try {
+                            onSave(updatedEntity)
+                        } catch (_: Exception) {
+                            isSubmitting = false
+                        }
                     },
+                    enabled = !isSubmitting,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp),
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Zinc)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Zinc,
+                        disabledContainerColor = Zinc.copy(alpha = 0.6f)
+                    )
                 ) {
                     ExpenseTextView(text = "Save Changes", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
