@@ -1,11 +1,66 @@
 -- ==============================================================================
--- VAULTA - COMPLETE SUPABASE SETUP & RLS SCHEMA (v1.5.9)
--- Covers: profiles, transactions, credit_owe, shared_splits, money_recaps,
--- and account deletion cleanup (delete_own_account).
+-- VAULTA - COMPLETE SUPABASE SETUP & RLS SCHEMA (v1.5.12)
+-- Covers: profiles, contact lookup/name resolution RPCs, transactions,
+-- credit_owe, shared_splits, money_recaps, and account deletion cleanup.
 -- Run this idempotent script in Supabase SQL Editor.
 -- ==============================================================================
 
--- 1. public.credit_owe + Two-Way RLS Policies
+-- 0. Helper: Normalized email / phone contact match against current authenticated user
+CREATE OR REPLACE FUNCTION public.vaulta_contact_matches_current_user(contact_val TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    clean_contact TEXT := LOWER(TRIM(COALESCE(contact_val, '')));
+    contact_digits TEXT := REGEXP_REPLACE(COALESCE(contact_val, ''), '\D', '', 'g');
+    contact_last10 TEXT;
+    my_email TEXT;
+    my_phone_digits TEXT;
+    my_phone_last10 TEXT;
+BEGIN
+    IF auth.uid() IS NULL OR clean_contact = '' THEN
+        RETURN FALSE;
+    END IF;
+
+    SELECT
+        LOWER(TRIM(COALESCE(p.email, auth.jwt()->>'email', ''))),
+        REGEXP_REPLACE(COALESCE(p.phone_number, ''), '\D', '', 'g')
+    INTO my_email, my_phone_digits
+    FROM public.profiles p
+    WHERE p.id = auth.uid();
+
+    IF my_email IS NULL THEN
+        my_email := LOWER(TRIM(COALESCE(auth.jwt()->>'email', '')));
+    END IF;
+    IF my_phone_digits IS NULL THEN
+        my_phone_digits := '';
+    END IF;
+
+    IF clean_contact LIKE '%@%' AND my_email <> '' AND clean_contact = my_email THEN
+        RETURN TRUE;
+    END IF;
+
+    IF contact_digits <> '' AND my_phone_digits <> '' THEN
+        IF contact_digits = my_phone_digits THEN
+            RETURN TRUE;
+        END IF;
+        IF LENGTH(contact_digits) >= 10 AND LENGTH(my_phone_digits) >= 10 THEN
+            contact_last10 := RIGHT(contact_digits, 10);
+            my_phone_last10 := RIGHT(my_phone_digits, 10);
+            IF contact_last10 = my_phone_last10 THEN
+                RETURN TRUE;
+            END IF;
+        END IF;
+    END IF;
+
+    RETURN FALSE;
+END;
+$$;
+
+-- 1. public.credit_owe + Two-Way Contact-Resilient RLS Policies
 CREATE TABLE IF NOT EXISTS public.credit_owe (
     id TEXT PRIMARY KEY,
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
@@ -25,7 +80,11 @@ ALTER TABLE public.credit_owe ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Users can view involved credit_owe" ON public.credit_owe;
 CREATE POLICY "Users can view involved credit_owe"
     ON public.credit_owe FOR SELECT
-    USING (auth.uid() = user_id OR auth.uid() = counterparty_id);
+    USING (
+        auth.uid() = user_id
+        OR auth.uid() = counterparty_id
+        OR public.vaulta_contact_matches_current_user(counterparty_contact)
+    );
 
 DROP POLICY IF EXISTS "Users can insert their own credit_owe" ON public.credit_owe;
 CREATE POLICY "Users can insert their own credit_owe"
@@ -35,7 +94,11 @@ CREATE POLICY "Users can insert their own credit_owe"
 DROP POLICY IF EXISTS "Users can update involved credit_owe" ON public.credit_owe;
 CREATE POLICY "Users can update involved credit_owe"
     ON public.credit_owe FOR UPDATE
-    USING (auth.uid() = user_id OR auth.uid() = counterparty_id)
+    USING (
+        auth.uid() = user_id
+        OR auth.uid() = counterparty_id
+        OR (counterparty_id IS NULL AND public.vaulta_contact_matches_current_user(counterparty_contact))
+    )
     WITH CHECK (auth.uid() = user_id OR auth.uid() = counterparty_id);
 
 DROP POLICY IF EXISTS "Users can delete involved credit_owe" ON public.credit_owe;
@@ -68,7 +131,11 @@ ALTER TABLE public.shared_splits ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Users can view involved shared_splits" ON public.shared_splits;
 CREATE POLICY "Users can view involved shared_splits"
     ON public.shared_splits FOR SELECT
-    USING (auth.uid() = creator_id OR auth.uid() = counterparty_id);
+    USING (
+        auth.uid() = creator_id
+        OR auth.uid() = counterparty_id
+        OR public.vaulta_contact_matches_current_user(counterparty_contact)
+    );
 
 DROP POLICY IF EXISTS "Creators can insert shared_splits" ON public.shared_splits;
 CREATE POLICY "Creators can insert shared_splits"
@@ -78,7 +145,11 @@ CREATE POLICY "Creators can insert shared_splits"
 DROP POLICY IF EXISTS "Users can update involved shared_splits" ON public.shared_splits;
 CREATE POLICY "Users can update involved shared_splits"
     ON public.shared_splits FOR UPDATE
-    USING (auth.uid() = creator_id OR auth.uid() = counterparty_id)
+    USING (
+        auth.uid() = creator_id
+        OR auth.uid() = counterparty_id
+        OR (counterparty_id IS NULL AND public.vaulta_contact_matches_current_user(counterparty_contact))
+    )
     WITH CHECK (auth.uid() = creator_id OR auth.uid() = counterparty_id);
 
 DROP POLICY IF EXISTS "Users can delete involved shared_splits" ON public.shared_splits;
@@ -158,3 +229,111 @@ BEGIN
     DELETE FROM auth.users WHERE id = uid;
 END;
 $$;
+
+-- 5. SECURITY DEFINER RPC: Resolve display names/usernames by user IDs regardless of is_searchable
+DROP FUNCTION IF EXISTS public.get_vaulta_user_names(UUID[]);
+CREATE OR REPLACE FUNCTION public.get_vaulta_user_names(user_ids UUID[])
+RETURNS TABLE (
+    id UUID,
+    full_name TEXT,
+    username TEXT,
+    email TEXT,
+    phone_number TEXT
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    IF auth.uid() IS NULL OR user_ids IS NULL OR array_length(user_ids, 1) IS NULL THEN
+        RETURN;
+    END IF;
+
+    RETURN QUERY
+    SELECT
+        p.id,
+        COALESCE(
+            NULLIF(NULLIF(TRIM(p.full_name), ''), 'Vaulta User'),
+            NULLIF(NULLIF(TRIM(p.display_name), ''), 'Vaulta User'),
+            NULLIF(NULLIF(TRIM(p.username), ''), 'Vaulta User'),
+            NULLIF(SPLIT_PART(COALESCE(p.email, ''), '@', 1), '')
+        ) AS full_name,
+        p.username,
+        p.email,
+        p.phone_number
+    FROM public.profiles p
+    WHERE p.id = ANY(user_ids);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_vaulta_user_names(UUID[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_vaulta_user_names(UUID[]) TO authenticated;
+
+-- 6. SECURITY DEFINER RPC: Lookup registered user by normalized email or last-10-digit phone regardless of is_searchable
+DROP FUNCTION IF EXISTS public.lookup_vaulta_contact(TEXT);
+CREATE OR REPLACE FUNCTION public.lookup_vaulta_contact(p_query TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    clean_q TEXT := TRIM(COALESCE(p_query, ''));
+    lower_q TEXT := LOWER(TRIM(COALESCE(p_query, '')));
+    q_digits TEXT := REGEXP_REPLACE(COALESCE(p_query, ''), '\D', '', 'g');
+    q_last10 TEXT := CASE WHEN LENGTH(REGEXP_REPLACE(COALESCE(p_query, ''), '\D', '', 'g')) >= 10 THEN RIGHT(REGEXP_REPLACE(COALESCE(p_query, ''), '\D', '', 'g'), 10) ELSE '' END;
+    matched_row RECORD;
+    resolved_name TEXT;
+BEGIN
+    IF auth.uid() IS NULL OR clean_q = '' THEN
+        RETURN jsonb_build_object('found', FALSE);
+    END IF;
+
+    SELECT
+        p.id,
+        p.full_name,
+        p.display_name,
+        p.username,
+        p.email,
+        p.phone_number
+    INTO matched_row
+    FROM public.profiles p
+    WHERE (
+        clean_q LIKE '%@%' AND LOWER(TRIM(COALESCE(p.email, ''))) = lower_q
+    ) OR (
+        clean_q NOT LIKE '%@%' AND q_digits <> '' AND (
+            REGEXP_REPLACE(COALESCE(p.phone_number, ''), '\D', '', 'g') = q_digits
+            OR (q_last10 <> '' AND LENGTH(REGEXP_REPLACE(COALESCE(p.phone_number, ''), '\D', '', 'g')) >= 10 AND RIGHT(REGEXP_REPLACE(COALESCE(p.phone_number, ''), '\D', '', 'g'), 10) = q_last10)
+        )
+    )
+    LIMIT 1;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('found', FALSE);
+    END IF;
+
+    resolved_name := COALESCE(
+        NULLIF(NULLIF(TRIM(matched_row.full_name), ''), 'Vaulta User'),
+        NULLIF(NULLIF(TRIM(matched_row.display_name), ''), 'Vaulta User'),
+        NULLIF(NULLIF(TRIM(matched_row.username), ''), 'Vaulta User'),
+        NULLIF(SPLIT_PART(COALESCE(matched_row.email, ''), '@', 1), ''),
+        NULLIF(TRIM(matched_row.phone_number), ''),
+        'Vaulta User'
+    );
+
+    RETURN jsonb_build_object(
+        'found', TRUE,
+        'user_id', matched_row.id,
+        'display_name', resolved_name,
+        'full_name', matched_row.full_name,
+        'username', matched_row.username,
+        'email', matched_row.email,
+        'phone_number', matched_row.phone_number
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.lookup_vaulta_contact(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.lookup_vaulta_contact(TEXT) TO authenticated;

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -244,16 +245,18 @@ fun StatsScreen(
 
     Scaffold(
         topBar = {
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 16.dp, start = 16.dp, end = 16.dp, bottom = 8.dp)
+                    .padding(top = 16.dp, start = 16.dp, end = 16.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_back),
                     contentDescription = "Back",
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
+                        .size(24.dp)
                         .clickable {
                             navController.navigateUp()
                         },
@@ -264,13 +267,15 @@ fun StatsScreen(
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .padding(16.dp)
-                        .align(Alignment.Center)
+                        .weight(1f)
+                        .padding(vertical = 8.dp)
                 )
                 Box(
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
+                        .wrapContentWidth()
                         .clip(RoundedCornerShape(18.dp))
                         .background(Color(0xFF10B981).copy(alpha = 0.16f))
                         .clickable {
@@ -369,14 +374,14 @@ fun StatsScreen(
                         title = "Income",
                         isSelected = selectedType == "Income",
                         selectedColor = Green,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(0.95f),
                         onClick = { viewModel.onTypeSelected("Income") }
                     )
                     FilterTab(
                         title = "Credit / Owe",
                         isSelected = selectedType == "Credit",
                         selectedColor = Color(0xFFF59E0B),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1.2f),
                         onClick = { viewModel.onTypeSelected("Credit") }
                     )
                 }
@@ -743,14 +748,14 @@ fun FilterTab(
             .clip(RoundedCornerShape(20.dp))
             .background(if (isSelected) selectedColor.copy(alpha = 0.15f) else Color.Transparent)
             .clickable { onClick() }
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = 6.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = title,
             color = if (isSelected) selectedColor else LightGrey,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 13.sp,
+            fontSize = 12.sp,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,

@@ -30,6 +30,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import com.waleed.vaulta.android.data.session.UserSessionManager
 import com.waleed.vaulta.android.data.sync.CloudSyncWorker
+import com.waleed.vaulta.android.utils.DisplayNameResolver
 import com.waleed.vaulta.android.utils.Utils
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jan.supabase.auth.auth
@@ -108,6 +109,7 @@ class ExpenseRepositoryImpl @Inject constructor(
 ) : ExpenseRepository {
 
     private val creatorNameCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val resolvedProfileCache = java.util.concurrent.ConcurrentHashMap<String, ProfileDto>()
     private val repoWriteMutex = Mutex()
     private val recentInsertTimestamps = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val insertDedupWindowMs = 1500L
@@ -130,8 +132,7 @@ class ExpenseRepositoryImpl @Inject constructor(
     }
 
     private fun extractLast10Digits(phone: String?): String {
-        val digits = phone?.filter { it.isDigit() } ?: ""
-        return if (digits.length >= 10) digits.takeLast(10) else ""
+        return DisplayNameResolver.extractLast10Digits(phone)
     }
 
     private val uuidRegex = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -150,20 +151,21 @@ class ExpenseRepositoryImpl @Inject constructor(
     }
 
     private fun normalizeContactForSync(raw: String?): String? {
-        val trimmed = raw?.trim() ?: return null
-        if (trimmed.isBlank() || trimmed.contains("*")) return null
-        if (trimmed.contains("@")) return trimmed.lowercase(java.util.Locale.US)
-        val digits = trimmed.filter { it.isDigit() }
-        return when {
-            digits.length >= 10 -> digits.takeLast(10)
-            digits.isNotBlank() -> digits
-            else -> trimmed
+        return DisplayNameResolver.normalizeContact(raw)
+    }
+
+    private fun cacheCreatorProfile(userId: String?, profile: ProfileDto) {
+        val uid = userId?.trim()?.takeIf { it.isNotBlank() && it != "guest" } ?: return
+        resolvedProfileCache[uid] = profile
+        val resolved = DisplayNameResolver.resolveDisplayName(profile = profile)
+        if (!DisplayNameResolver.isPlaceholderName(resolved)) {
+            cacheCreatorDisplayName(uid, resolved)
         }
     }
 
     private fun cacheCreatorDisplayName(userId: String?, displayName: String?) {
         val uid = userId?.trim()?.takeIf { it.isNotBlank() && it != "guest" } ?: return
-        val name = displayName?.trim()?.takeIf { it.isNotBlank() && it != "..." } ?: return
+        val name = displayName?.trim()?.takeIf { !DisplayNameResolver.isPlaceholderName(it) } ?: return
         creatorNameCache[uid] = name
         try {
             creatorPrefs?.edit()?.putString("name_$uid", name)?.apply()
@@ -172,13 +174,13 @@ class ExpenseRepositoryImpl @Inject constructor(
 
     private fun getCachedCreatorName(userId: String?): String? {
         val uid = userId?.trim()?.takeIf { it.isNotBlank() && it != "guest" } ?: return null
-        creatorNameCache[uid]?.let { return it }
+        creatorNameCache[uid]?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }?.let { return it }
         val persisted = try {
             creatorPrefs?.getString("name_$uid", null)
         } catch (_: Exception) {
             null
         }
-        if (!persisted.isNullOrBlank() && persisted != "...") {
+        if (!persisted.isNullOrBlank() && !DisplayNameResolver.isPlaceholderName(persisted)) {
             creatorNameCache[uid] = persisted
             return persisted
         }
@@ -188,15 +190,22 @@ class ExpenseRepositoryImpl @Inject constructor(
     private fun resolveCreditOweCounterpartyTitle(
         creatorId: String,
         fallbackPersonName: String,
-        currentUserName: String
+        currentUserName: String,
+        fallbackContact: String? = null
     ): String {
-        val cached = getCachedCreatorName(creatorId)
-        if (!cached.isNullOrBlank()) return cached
+        val cachedProfile = resolvedProfileCache[creatorId.trim()]
+        val cachedName = getCachedCreatorName(creatorId)
         val cleanRowName = fallbackPersonName.trim()
-        if (cleanRowName.isNotBlank() && cleanRowName != "..." && !cleanRowName.equals(currentUserName.trim(), ignoreCase = true)) {
-            return cleanRowName
-        }
-        return "Vaulta User"
+            .takeIf {
+                !DisplayNameResolver.isPlaceholderName(it) &&
+                    !it.equals(currentUserName.trim(), ignoreCase = true)
+            }
+            ?: cachedName
+        return DisplayNameResolver.resolveDisplayName(
+            profile = cachedProfile,
+            fallbackName = cleanRowName,
+            fallbackContact = fallbackContact
+        )
     }
 
     private suspend fun ensureAuthenticatedSession(): String? {
@@ -267,7 +276,12 @@ class ExpenseRepositoryImpl @Inject constructor(
                             (fallbackEmail.isNotBlank() && co.userId.equals(fallbackEmail, ignoreCase = true))
                         val isOwedToMe = if (isCreator) co.type.equals("CREDIT", ignoreCase = true) else !co.type.equals("CREDIT", ignoreCase = true)
                         val titleName = if (isCreator) {
-                            co.personName.ifBlank { co.counterpartyContact ?: "Vaulta User" }
+                            val cleanEntered = co.personName.trim().takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                            cleanEntered ?: DisplayNameResolver.resolveDisplayName(
+                                profile = co.counterpartyId?.let { resolvedProfileCache[it.trim()] },
+                                fallbackName = co.personName,
+                                fallbackContact = co.counterpartyContact
+                            )
                         } else {
                             resolveCreditOweCounterpartyTitle(co.userId, co.personName, currentUserName)
                         }
@@ -296,11 +310,19 @@ class ExpenseRepositoryImpl @Inject constructor(
                             ))
                         val isOwedToMe = if (isCreator) ss.direction == "OWED_TO_CREATOR" else ss.direction != "OWED_TO_CREATOR"
                         val personName = if (isCreator) {
-                            ss.counterpartyName.ifBlank { ss.counterpartyContact ?: "Friend" }
+                            val cleanEntered = ss.counterpartyName.trim().takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                            cleanEntered ?: DisplayNameResolver.resolveDisplayName(
+                                profile = ss.counterpartyId?.let { resolvedProfileCache[it.trim()] },
+                                fallbackName = ss.counterpartyName,
+                                fallbackContact = ss.counterpartyContact
+                            )
                         } else {
-                            ss.creatorName.takeIf { it.isNotBlank() && it != "..." }
-                                ?: getCachedCreatorName(ss.creatorId)
-                                ?: "Vaulta User"
+                            DisplayNameResolver.resolveDisplayName(
+                                profile = resolvedProfileCache[ss.creatorId.trim()],
+                                fallbackName = ss.creatorName.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                                    ?: getCachedCreatorName(ss.creatorId),
+                                fallbackContact = ss.creatorContact
+                            )
                         }
                         list.add(
                             ExpenseEntity(
@@ -348,7 +370,12 @@ class ExpenseRepositoryImpl @Inject constructor(
                     val isPending = co.status.equals("PENDING", ignoreCase = true)
                     val noteSuffix = if (isPending) "" else " [SETTLED]"
                     val titleName = if (isCreator) {
-                        co.personName.ifBlank { co.counterpartyContact ?: "Vaulta User" }
+                        val cleanEntered = co.personName.trim().takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                        cleanEntered ?: DisplayNameResolver.resolveDisplayName(
+                            profile = co.counterpartyId?.let { resolvedProfileCache[it.trim()] },
+                            fallbackName = co.personName,
+                            fallbackContact = co.counterpartyContact
+                        )
                     } else {
                         resolveCreditOweCounterpartyTitle(co.userId, co.personName, currentUserName)
                     }
@@ -375,11 +402,19 @@ class ExpenseRepositoryImpl @Inject constructor(
                         ))
                     val isOwedToMe = if (isCreator) ss.direction == "OWED_TO_CREATOR" else ss.direction != "OWED_TO_CREATOR"
                     val personName = if (isCreator) {
-                        ss.counterpartyName.ifBlank { ss.counterpartyContact ?: "Friend" }
+                        val cleanEntered = ss.counterpartyName.trim().takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                        cleanEntered ?: DisplayNameResolver.resolveDisplayName(
+                            profile = ss.counterpartyId?.let { resolvedProfileCache[it.trim()] },
+                            fallbackName = ss.counterpartyName,
+                            fallbackContact = ss.counterpartyContact
+                        )
                     } else {
-                        ss.creatorName.takeIf { it.isNotBlank() && it != "..." }
-                            ?: getCachedCreatorName(ss.creatorId)
-                            ?: "Vaulta User"
+                        DisplayNameResolver.resolveDisplayName(
+                            profile = resolvedProfileCache[ss.creatorId.trim()],
+                            fallbackName = ss.creatorName.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                                ?: getCachedCreatorName(ss.creatorId),
+                            fallbackContact = ss.creatorContact
+                        )
                     }
                     val isPending = ss.status.equals("PENDING", ignoreCase = true)
                     val noteSuffix = if (isPending) "" else " [SETTLED]"
@@ -1231,8 +1266,9 @@ class ExpenseRepositoryImpl @Inject constructor(
         if (!SupabaseClientProvider.isConfigured() || authUid.isBlank()) return
         try {
             val client = SupabaseClientProvider.client
-            val digits = phone.filter { it.isDigit() }
-            val last10 = if (digits.length >= 10) digits.takeLast(10) else ""
+            val digits = DisplayNameResolver.extractDigits(phone)
+            val last10 = DisplayNameResolver.extractLast10Digits(phone)
+            val normalizedPhone = DisplayNameResolver.normalizeContact(phone)
             val cleanEmail = email.trim().lowercase()
 
             // 1. Fetch remote splits involving this user (as creator, counterparty, or contact match)
@@ -1250,10 +1286,17 @@ class ExpenseRepositoryImpl @Inject constructor(
                         if (phone.isNotBlank()) {
                             eq("counterparty_contact", phone.trim())
                         }
+                        if (!normalizedPhone.isNullOrBlank()) {
+                            eq("counterparty_contact", normalizedPhone)
+                        }
+                        if (digits.isNotBlank()) {
+                            eq("counterparty_contact", digits)
+                        }
                         if (last10.length == 10) {
                             eq("counterparty_contact", last10)
                             eq("counterparty_contact", "+91$last10")
                             eq("counterparty_contact", "+91 $last10")
+                            eq("counterparty_contact", "0$last10")
                             ilike("counterparty_contact", "%$last10")
                         }
                     }
@@ -1262,33 +1305,46 @@ class ExpenseRepositoryImpl @Inject constructor(
 
             val parsedRemote = remoteJsonRows.mapNotNull { it.toSharedSplitEntity() }
 
-            // Resolve creator display names from profiles for rows created by other users
-            val creatorIds = parsedRemote
-                .map { it.creatorId.trim() }
+            // Resolve creator & counterparty profiles via SECURITY DEFINER RPC get_vaulta_user_names(user_ids)
+            val foreignIds = (parsedRemote.map { it.creatorId.trim() } +
+                parsedRemote.mapNotNull { it.counterpartyId?.trim() })
                 .filter { it.isNotBlank() && it != authUid && it != userKey }
                 .distinct()
-            val resolvedCreatorNames = if (creatorIds.isNotEmpty()) {
-                supabaseAuthService.fetchDisplayNamesByIds(creatorIds)
+            val resolvedProfiles = if (foreignIds.isNotEmpty()) {
+                supabaseAuthService.fetchUserProfilesByIds(foreignIds)
             } else emptyMap()
-            for ((uid, name) in resolvedCreatorNames) {
-                cacheCreatorDisplayName(uid, name)
+            for ((uid, profile) in resolvedProfiles) {
+                cacheCreatorProfile(uid, profile)
             }
 
             val remoteSplits = parsedRemote.map { split ->
-                val resolvedCreator = resolvedCreatorNames[split.creatorId]
-                    ?: getCachedCreatorName(split.creatorId)
-                    ?: split.creatorName
+                val creatorProfile = resolvedProfiles[split.creatorId.trim()] ?: resolvedProfileCache[split.creatorId.trim()]
+                val resolvedCreator = DisplayNameResolver.resolveDisplayName(
+                    profile = creatorProfile,
+                    fallbackName = split.creatorName.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                        ?: getCachedCreatorName(split.creatorId),
+                    fallbackContact = split.creatorContact
+                )
                 cacheCreatorDisplayName(split.creatorId, resolvedCreator)
-                split.copy(creatorName = resolvedCreator)
+                val cpProfile = split.counterpartyId?.trim()?.let { resolvedProfiles[it] ?: resolvedProfileCache[it] }
+                val resolvedCounterparty = if (DisplayNameResolver.isPlaceholderName(split.counterpartyName)) {
+                    DisplayNameResolver.resolveDisplayName(
+                        profile = cpProfile,
+                        fallbackName = split.counterpartyName,
+                        fallbackContact = split.counterpartyContact
+                    )
+                } else split.counterpartyName
+                split.copy(
+                    creatorName = resolvedCreator,
+                    counterpartyName = resolvedCounterparty
+                )
             }
 
             for (remote in remoteSplits) {
-                // If counterparty_contact matched our email or phone, but counterparty_id wasn't set, claim it
-                val remoteDigits = remote.counterpartyContact?.filter { it.isDigit() } ?: ""
-                val remoteLast10 = if (remoteDigits.length >= 10) remoteDigits.takeLast(10) else ""
-                val phoneMatches = (phone.isNotBlank() && remote.counterpartyContact == phone.trim()) ||
-                        (last10.length == 10 && remoteLast10 == last10)
-                val emailMatches = cleanEmail.isNotBlank() && remote.counterpartyContact.equals(cleanEmail, ignoreCase = true)
+                // Auto-backfill counterparty_id if contact matches current user's normalized email or phone
+                val phoneMatches = DisplayNameResolver.contactsMatch(remote.counterpartyContact, phone) ||
+                    DisplayNameResolver.contactsMatch(remote.counterpartyContact, normalizedPhone)
+                val emailMatches = cleanEmail.isNotBlank() && DisplayNameResolver.contactsMatch(remote.counterpartyContact, cleanEmail)
                 val shouldClaimCounterparty = remote.counterpartyId.isNullOrBlank() && (phoneMatches || emailMatches)
 
                 val effectiveCounterpartyId = if (shouldClaimCounterparty) authUid else remote.counterpartyId
@@ -1370,11 +1426,13 @@ class ExpenseRepositoryImpl @Inject constructor(
             }
 
             val resolvedCreatorId = if (isValidUuid(split.creatorId)) split.creatorId.trim() else authUid
-            val resolvedCreatorName = split.creatorName.trim()
-                .takeIf { it.isNotBlank() && it != "..." }
-                ?: sessionManager.currentUser.value?.name?.trim()?.takeIf { it.isNotBlank() && it != "..." }
-                ?: sessionManager.currentUser.value?.email?.substringBefore("@")
-                ?: "Vaulta User"
+            val currentSessionUser = sessionManager.currentUser.value
+            val resolvedCreatorName = DisplayNameResolver.resolveDisplayName(
+                profile = resolvedProfileCache[resolvedCreatorId],
+                fallbackName = split.creatorName.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                    ?: currentSessionUser?.name?.takeIf { !DisplayNameResolver.isPlaceholderName(it) },
+                fallbackContact = currentSessionUser?.email?.ifBlank { currentSessionUser.phoneNumber }
+            )
 
             val preparedSplit = split.copy(
                 creatorId = resolvedCreatorId,
@@ -1578,8 +1636,9 @@ class ExpenseRepositoryImpl @Inject constructor(
         if (!SupabaseClientProvider.isConfigured() || authUid.isBlank()) return
         try {
             val client = SupabaseClientProvider.client
-            val digits = phone.filter { it.isDigit() }
-            val last10 = if (digits.length >= 10) digits.takeLast(10) else ""
+            val digits = DisplayNameResolver.extractDigits(phone)
+            val last10 = DisplayNameResolver.extractLast10Digits(phone)
+            val normalizedPhone = DisplayNameResolver.normalizeContact(phone)
             val cleanEmail = email.trim().lowercase()
 
             val remoteJsonRows = client.from("credit_owe").select {
@@ -1596,10 +1655,17 @@ class ExpenseRepositoryImpl @Inject constructor(
                         if (phone.isNotBlank()) {
                             eq("counterparty_contact", phone.trim())
                         }
+                        if (!normalizedPhone.isNullOrBlank()) {
+                            eq("counterparty_contact", normalizedPhone)
+                        }
+                        if (digits.isNotBlank()) {
+                            eq("counterparty_contact", digits)
+                        }
                         if (last10.length == 10) {
                             eq("counterparty_contact", last10)
                             eq("counterparty_contact", "+91$last10")
                             eq("counterparty_contact", "+91 $last10")
+                            eq("counterparty_contact", "0$last10")
                             ilike("counterparty_contact", "%$last10")
                         }
                     }
@@ -1608,29 +1674,38 @@ class ExpenseRepositoryImpl @Inject constructor(
 
             val remoteEntries = remoteJsonRows.mapNotNull { it.toCreditOweEntity() }
 
-            // Resolve creator display names for any rows created by another user so counterparty sees who created them
-            val foreignCreatorIds = remoteEntries
-                .map { it.userId.trim() }
+            // Resolve creator & counterparty profiles via SECURITY DEFINER RPC get_vaulta_user_names(user_ids)
+            val foreignIds = (remoteEntries.map { it.userId.trim() } +
+                remoteEntries.mapNotNull { it.counterpartyId?.trim() })
                 .filter { it.isNotBlank() && it != authUid && it != userKey }
                 .distinct()
-            if (foreignCreatorIds.isNotEmpty()) {
-                val resolvedNames = supabaseAuthService.fetchDisplayNamesByIds(foreignCreatorIds)
-                for ((uid, name) in resolvedNames) {
-                    cacheCreatorDisplayName(uid, name)
+            if (foreignIds.isNotEmpty()) {
+                val resolvedProfiles = supabaseAuthService.fetchUserProfilesByIds(foreignIds)
+                for ((uid, profile) in resolvedProfiles) {
+                    cacheCreatorProfile(uid, profile)
                 }
             }
 
             for (remote in remoteEntries) {
-                val remoteDigits = remote.counterpartyContact?.filter { it.isDigit() } ?: ""
-                val remoteLast10 = if (remoteDigits.length >= 10) remoteDigits.takeLast(10) else ""
-                val phoneMatches = (phone.isNotBlank() && remote.counterpartyContact == phone.trim()) ||
-                        (last10.length == 10 && remoteLast10 == last10)
-                val emailMatches = cleanEmail.isNotBlank() && remote.counterpartyContact.equals(cleanEmail, ignoreCase = true)
+                val phoneMatches = DisplayNameResolver.contactsMatch(remote.counterpartyContact, phone) ||
+                    DisplayNameResolver.contactsMatch(remote.counterpartyContact, normalizedPhone)
+                val emailMatches = cleanEmail.isNotBlank() && DisplayNameResolver.contactsMatch(remote.counterpartyContact, cleanEmail)
                 val shouldClaimCounterparty = remote.counterpartyId.isNullOrBlank() && (phoneMatches || emailMatches)
 
                 val effectiveCounterpartyId = if (shouldClaimCounterparty) authUid else remote.counterpartyId
+                val cpProfile = effectiveCounterpartyId?.let { resolvedProfileCache[it.trim()] }
+                val enrichedPersonName = if (remote.userId == authUid && DisplayNameResolver.isPlaceholderName(remote.personName)) {
+                    DisplayNameResolver.resolveDisplayName(
+                        profile = cpProfile,
+                        fallbackName = remote.personName,
+                        fallbackContact = remote.counterpartyContact
+                    )
+                } else remote.personName
 
-                val entity = remote.copy(counterpartyId = effectiveCounterpartyId)
+                val entity = remote.copy(
+                    counterpartyId = effectiveCounterpartyId,
+                    personName = enrichedPersonName
+                )
                 creditOweDao.insertCreditOwe(entity)
 
                 if (shouldClaimCounterparty) {

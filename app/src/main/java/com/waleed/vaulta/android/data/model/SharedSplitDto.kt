@@ -134,9 +134,9 @@ fun JsonObject.toSharedSplitEntity(resolvedCreatorName: String? = null): SharedS
     val splitAmount = this["split_amount"]?.jsonPrimitive?.doubleOrNull
         ?: this["split_amount"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
         ?: 0.0
-    val creatorName = this["creator_name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() && it != "..." }
-        ?: resolvedCreatorName?.trim()?.takeIf { it.isNotBlank() && it != "..." }
-        ?: "Vaulta User"
+    val creatorName = this["creator_name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() && it != "..." && !it.equals("Vaulta User", ignoreCase = true) }
+        ?: resolvedCreatorName?.trim()?.takeIf { it.isNotBlank() && it != "..." && !it.equals("Vaulta User", ignoreCase = true) }
+        ?: ""
     val creatorContact = this["creator_contact"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
     val counterpartyId = this["counterparty_id"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
     val participantName = this["participant_name"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }

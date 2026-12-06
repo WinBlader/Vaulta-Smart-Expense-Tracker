@@ -676,23 +676,27 @@ fun SplitBillDialog(
                                     p.customAmount.toDoubleOrNull() ?: 0.0
                                 }
 
-                                SharedSplitEntity(
-                                    id = UUID.randomUUID().toString(),
-                                    groupId = groupId,
-                                    title = title.trim(),
-                                    totalAmount = totalAmount,
-                                    splitAmount = splitAmt,
-                                    creatorId = currentUserId,
-                                    creatorName = currentUserName,
-                                    creatorContact = currentUserContact.ifBlank { null },
-                                    counterpartyId = p.counterpartyId,
-                                    counterpartyName = p.name.trim(),
-                                    counterpartyContact = if (p.contact.contains("*")) null else p.contact.trim().ifBlank { null },
-                                    direction = "OWED_TO_CREATOR",
-                                    status = "PENDING",
-                                    timestamp = now,
-                                    notes = notes.trim().ifBlank { null }
-                                )
+                                    SharedSplitEntity(
+                                        id = UUID.randomUUID().toString(),
+                                        groupId = groupId,
+                                        title = title.trim(),
+                                        totalAmount = totalAmount,
+                                        splitAmount = splitAmt,
+                                        creatorId = currentUserId,
+                                        creatorName = currentUserName,
+                                        creatorContact = com.waleed.vaulta.android.utils.DisplayNameResolver.normalizeContact(currentUserContact)
+                                            ?: currentUserContact.ifBlank { null },
+                                        counterpartyId = p.counterpartyId,
+                                        counterpartyName = p.name.trim(),
+                                        counterpartyContact = if (p.contact.contains("*")) null else {
+                                            com.waleed.vaulta.android.utils.DisplayNameResolver.normalizeContact(p.contact)
+                                                ?: p.contact.trim().ifBlank { null }
+                                        },
+                                        direction = "OWED_TO_CREATOR",
+                                        status = "PENDING",
+                                        timestamp = now,
+                                        notes = notes.trim().ifBlank { null }
+                                    )
                             }
 
                             val creatorShare = if (includeCreator) {

@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -86,6 +87,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -577,7 +579,7 @@ fun TransactionListScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     // Back Button
                     Image(
@@ -592,19 +594,24 @@ fun TransactionListScreen(
                     // Screen Title
                     ExpenseTextView(
                         text = "Transactions & History",
-                        fontSize = 18.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
 
                     // Right Actions: Export PDF & Filter Toggle
                     Row(
+                        modifier = Modifier.wrapContentWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         // Export (PDF & PNG) Button
                         Box(
                             modifier = Modifier
+                                .wrapContentWidth()
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
                                 .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
@@ -614,6 +621,7 @@ fun TransactionListScreen(
                                 .padding(horizontal = 9.dp, vertical = 5.dp)
                         ) {
                             Row(
+                                modifier = Modifier.wrapContentWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -621,12 +629,16 @@ fun TransactionListScreen(
                                     text = "Export",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                                 Text(
                                     text = "PDF/PNG",
                                     fontSize = 9.sp,
-                                    color = LightGrey
+                                    color = LightGrey,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -813,41 +825,93 @@ fun TransactionListScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
+                        val incomeText = "+${Utils.formatCurrency(uiState.totalIncome, currentCurrency)}"
+                        val expenseText = "-${Utils.formatCurrency(uiState.totalExpense, currentCurrency)}"
+                        val netText = Utils.formatCurrency(uiState.netBalance, currentCurrency)
+                        val maxAmountLength = maxOf(incomeText.length, expenseText.length, netText.length)
+                        val summaryAmountSize = when {
+                            maxAmountLength >= 13 -> 11.5.sp
+                            maxAmountLength >= 10 -> 13.sp
+                            else -> 14.5.sp
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             // Income Metric
-                            Column {
-                                Text(text = "INCOME", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = LightGrey)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.Start
+                            ) {
                                 Text(
-                                    text = "+${Utils.formatCurrency(uiState.totalIncome, currentCurrency)}",
-                                    fontSize = 15.sp,
+                                    text = "INCOME",
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Green
+                                    color = LightGrey,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = incomeText,
+                                    fontSize = summaryAmountSize,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Green,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
 
                             // Expense Metric
-                            Column {
-                                Text(text = "EXPENSE", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = LightGrey)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
                                 Text(
-                                    text = "-${Utils.formatCurrency(uiState.totalExpense, currentCurrency)}",
-                                    fontSize = 15.sp,
+                                    text = "EXPENSE",
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Red
+                                    color = LightGrey,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = expenseText,
+                                    fontSize = summaryAmountSize,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Red,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
 
                             // Net Metric
-                            Column {
-                                Text(text = "NET", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = LightGrey)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.End
+                            ) {
                                 Text(
-                                    text = Utils.formatCurrency(uiState.netBalance, currentCurrency),
-                                    fontSize = 15.sp,
+                                    text = "NET",
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (uiState.netBalance >= 0) MaterialTheme.colorScheme.primary else Red
+                                    color = LightGrey,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = netText,
+                                    fontSize = summaryAmountSize,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (uiState.netBalance >= 0) MaterialTheme.colorScheme.primary else Red,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -1024,9 +1088,17 @@ fun TransactionListScreen(
                                         groupSplits.forEachIndexed { pIdx, split ->
                                             val isCreator = split.creatorId == currentUserId || (split.creatorContact != null && (split.creatorContact == currentUserEmail || split.creatorContact == currentUserPhone))
                                             val (displayPerson, displayDirectionText, isPositiveForMe) = if (isCreator) {
-                                                if (split.direction == "OWED_TO_CREATOR") Triple(split.counterpartyName, "owes you", true) else Triple(split.counterpartyName, "you owe", false)
+                                                val cpName = com.waleed.vaulta.android.utils.DisplayNameResolver.resolveDisplayName(
+                                                    fallbackName = split.counterpartyName,
+                                                    fallbackContact = split.counterpartyContact
+                                                )
+                                                if (split.direction == "OWED_TO_CREATOR") Triple(cpName, "owes you", true) else Triple(cpName, "you owe", false)
                                             } else {
-                                                if (split.direction == "OWED_TO_CREATOR") Triple(split.creatorName, "you owe", false) else Triple(split.creatorName, "owes you", true)
+                                                val crName = com.waleed.vaulta.android.utils.DisplayNameResolver.resolveDisplayName(
+                                                    fallbackName = split.creatorName,
+                                                    fallbackContact = split.creatorContact
+                                                )
+                                                if (split.direction == "OWED_TO_CREATOR") Triple(crName, "you owe", false) else Triple(crName, "owes you", true)
                                             }
                                             val isSettled = split.status.equals("SETTLED", ignoreCase = true)
 

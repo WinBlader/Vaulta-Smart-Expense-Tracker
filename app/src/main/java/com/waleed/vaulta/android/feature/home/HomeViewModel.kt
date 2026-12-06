@@ -13,6 +13,7 @@ import com.waleed.vaulta.android.data.repository.AuthRepository
 import com.waleed.vaulta.android.data.repository.BudgetRepository
 import com.waleed.vaulta.android.data.repository.ExpenseRepository
 import com.waleed.vaulta.android.data.session.UserSessionManager
+import com.waleed.vaulta.android.utils.DisplayNameResolver
 import com.waleed.vaulta.android.utils.Utils
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
@@ -108,12 +109,14 @@ class HomeViewModel @Inject constructor(
     ) {
         launchGuarded("save_credit_owe") {
             val userKey = sessionManager.getCurrentUserKey()
+            val normalizedContact = DisplayNameResolver.normalizeContact(counterpartyContact)
+                ?: counterpartyContact?.trim()?.ifBlank { null }
             val entry = com.waleed.vaulta.android.data.model.CreditOweEntity(
                 id = java.util.UUID.randomUUID().toString(),
                 userId = userKey,
                 counterpartyId = counterpartyId,
                 personName = personName.trim(),
-                counterpartyContact = counterpartyContact?.trim()?.ifBlank { null },
+                counterpartyContact = normalizedContact,
                 type = type,
                 amount = amount,
                 note = note?.trim()?.ifBlank { null },

@@ -5,6 +5,7 @@ import com.waleed.vaulta.android.data.CurrencyManager
 import com.waleed.vaulta.android.data.model.ProfileDto
 import com.waleed.vaulta.android.data.model.UserProfile
 import com.waleed.vaulta.android.data.session.UserSessionManager
+import com.waleed.vaulta.android.utils.DisplayNameResolver
 import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.auth.OtpType
 import io.github.jan.supabase.auth.auth
@@ -18,8 +19,14 @@ import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -241,12 +248,45 @@ class SupabaseAuthService @Inject constructor(
             }
 
             val savedProfile = sessionManager.getSavedProfile(email = cleanEmail, id = userId)
-            val username = profile?.username?.ifBlank { null }
-                ?: profile?.fullName?.ifBlank { null }
-                ?: savedProfile?.name?.ifBlank { null }
-                ?: currentUser?.userMetadata?.get("username")?.toString()?.trim('"')
-                ?: currentUser?.userMetadata?.get("full_name")?.toString()?.trim('"')
-                ?: cleanEmail.substringBefore("@")
+            val resolvedAuthName = currentUser?.userMetadata?.get("full_name")?.toString()?.trim('"')?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                ?: currentUser?.userMetadata?.get("name")?.toString()?.trim('"')?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                ?: currentUser?.userMetadata?.get("username")?.toString()?.trim('"')?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                ?: savedProfile?.name?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                ?: cleanEmail.substringBefore("@").ifBlank { "Vaulta" }
+            val username = DisplayNameResolver.resolveDisplayName(
+                profile = profile,
+                fallbackName = resolvedAuthName,
+                fallbackContact = cleanEmail
+            )
+
+            // Backfill public.profiles.full_name / username if missing or placeholder
+            if (userId.isNotBlank() && (profile == null || DisplayNameResolver.isPlaceholderName(profile.fullName) || DisplayNameResolver.isPlaceholderName(profile.displayName))) {
+                try {
+                    val nowStr = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(Date())
+                    val patched = if (profile != null) {
+                        profile.copy(
+                            fullName = profile.fullName?.takeIf { !DisplayNameResolver.isPlaceholderName(it) } ?: username,
+                            displayName = profile.displayName?.takeIf { !DisplayNameResolver.isPlaceholderName(it) } ?: username,
+                            username = profile.username?.takeIf { !DisplayNameResolver.isPlaceholderName(it) } ?: username,
+                            email = profile.email?.ifBlank { null } ?: cleanEmail,
+                            updatedAt = nowStr
+                        )
+                    } else {
+                        ProfileDto(
+                            id = userId,
+                            username = username,
+                            displayName = username,
+                            fullName = username,
+                            email = cleanEmail,
+                            authProvider = "Email",
+                            updatedAt = nowStr
+                        )
+                    }
+                    client.from("profiles").upsert(patched)
+                } catch (pe: Exception) {
+                    Log.w(TAG, "Notice backfilling profile full_name in loginWithEmail: ${pe.message}")
+                }
+            }
 
             val phone = profile?.cleanPhoneNumber?.ifBlank { null }
                 ?: savedProfile?.phoneNumber?.takeIf { !it.equals("EMPTY", ignoreCase = true) }?.ifBlank { null }
@@ -328,10 +368,29 @@ class SupabaseAuthService @Inject constructor(
                 } else null
             } catch (_: Exception) { null }
 
-            val resolvedUsername = existingProfile?.displayName?.ifBlank { null }
-                ?: existingProfile?.fullName?.ifBlank { null }
-                ?: existingProfile?.username?.ifBlank { null }
+            val authMetaName = currentUser?.userMetadata?.get("full_name")?.toString()?.trim('"')?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                ?: currentUser?.userMetadata?.get("name")?.toString()?.trim('"')?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                ?: currentUser?.userMetadata?.get("username")?.toString()?.trim('"')?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
                 ?: cleanEmail.substringBefore("@")
+            val resolvedUsername = DisplayNameResolver.resolveDisplayName(
+                profile = existingProfile,
+                fallbackName = authMetaName,
+                fallbackContact = cleanEmail
+            )
+
+            if (userId.isNotBlank() && (existingProfile == null || DisplayNameResolver.isPlaceholderName(existingProfile.fullName))) {
+                try {
+                    val nowStr = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(Date())
+                    val patched = (existingProfile ?: ProfileDto(id = userId, email = cleanEmail, authProvider = "Email OTP")).copy(
+                        fullName = existingProfile?.fullName?.takeIf { !DisplayNameResolver.isPlaceholderName(it) } ?: resolvedUsername,
+                        displayName = existingProfile?.displayName?.takeIf { !DisplayNameResolver.isPlaceholderName(it) } ?: resolvedUsername,
+                        username = existingProfile?.username?.takeIf { !DisplayNameResolver.isPlaceholderName(it) } ?: resolvedUsername,
+                        email = existingProfile?.email?.ifBlank { null } ?: cleanEmail,
+                        updatedAt = nowStr
+                    )
+                    client.from("profiles").upsert(patched)
+                } catch (_: Exception) {}
+            }
 
             val resolvedPhone = existingProfile?.cleanPhoneNumber ?: ""
 
@@ -477,13 +536,14 @@ class SupabaseAuthService @Inject constructor(
                 null
             }
 
-            val finalDisplayName = existingProfile?.displayName?.ifBlank { null }
-                ?: existingProfile?.fullName?.ifBlank { null }
-                ?: existingProfile?.username?.ifBlank { null }
-                ?: displayName.ifBlank { null }
-                ?: savedProfile?.name?.ifBlank { null }
-                ?: currentUser?.userMetadata?.get("full_name")?.toString()?.trim('"')
-                ?: resolvedEmail.substringBefore("@")
+            val finalDisplayName = existingProfile?.fullName?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                ?: existingProfile?.displayName?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                ?: existingProfile?.username?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                ?: displayName.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                ?: savedProfile?.name?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                ?: currentUser?.userMetadata?.get("full_name")?.toString()?.trim('"')?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                ?: currentUser?.userMetadata?.get("name")?.toString()?.trim('"')?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                ?: resolvedEmail.substringBefore("@").ifBlank { "Google User" }
 
             val finalPhone = existingProfile?.cleanPhoneNumber?.ifBlank { null }
                 ?: savedProfile?.phoneNumber?.takeIf { !it.equals("EMPTY", ignoreCase = true) }?.ifBlank { null }
@@ -493,9 +553,9 @@ class SupabaseAuthService @Inject constructor(
             val nowStr = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(Date())
             val profileToUpsert = if (existingProfile != null) {
                 existingProfile.copy(
-                    username = existingProfile.username?.ifBlank { null } ?: finalDisplayName,
-                    displayName = existingProfile.displayName?.ifBlank { null } ?: finalDisplayName,
-                    fullName = existingProfile.fullName?.ifBlank { null } ?: finalDisplayName,
+                    username = existingProfile.username?.takeIf { !DisplayNameResolver.isPlaceholderName(it) } ?: finalDisplayName,
+                    displayName = existingProfile.displayName?.takeIf { !DisplayNameResolver.isPlaceholderName(it) } ?: finalDisplayName,
+                    fullName = existingProfile.fullName?.takeIf { !DisplayNameResolver.isPlaceholderName(it) } ?: finalDisplayName,
                     email = existingProfile.email?.ifBlank { null } ?: resolvedEmail,
                     phoneNumber = if (existingProfile.phoneNumber.isNullOrBlank() || existingProfile.phoneNumber.equals("EMPTY", ignoreCase = true)) {
                         finalPhone.ifBlank { null }
@@ -652,9 +712,9 @@ class SupabaseAuthService @Inject constructor(
                 null
             }
 
-            val finalName = existingProfile?.displayName?.ifBlank { null }
-                ?: existingProfile?.fullName?.ifBlank { null }
-                ?: existingProfile?.username?.ifBlank { null }
+            val finalName = existingProfile?.fullName?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                ?: existingProfile?.displayName?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                ?: existingProfile?.username?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
                 ?: resolvedName
 
             val finalPhone = existingProfile?.cleanPhoneNumber?.ifBlank { null }
@@ -665,9 +725,9 @@ class SupabaseAuthService @Inject constructor(
             val nowStr = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(Date())
             val profile = if (existingProfile != null) {
                 existingProfile.copy(
-                    username = existingProfile.username?.ifBlank { null } ?: finalName,
-                    displayName = existingProfile.displayName?.ifBlank { null } ?: finalName,
-                    fullName = existingProfile.fullName?.ifBlank { null } ?: finalName,
+                    username = existingProfile.username?.takeIf { !DisplayNameResolver.isPlaceholderName(it) } ?: finalName,
+                    displayName = existingProfile.displayName?.takeIf { !DisplayNameResolver.isPlaceholderName(it) } ?: finalName,
+                    fullName = existingProfile.fullName?.takeIf { !DisplayNameResolver.isPlaceholderName(it) } ?: finalName,
                     email = existingProfile.email?.ifBlank { null } ?: cleanEmail,
                     phoneNumber = if (existingProfile.phoneNumber.isNullOrBlank() || existingProfile.phoneNumber.equals("EMPTY", ignoreCase = true)) {
                         finalPhone.ifBlank { null }
@@ -1021,18 +1081,23 @@ class SupabaseAuthService @Inject constructor(
         try {
             ensureSessionInitialized()
 
-            val digitsOnly = cleanQuery.filter { it.isDigit() }
-            val last10 = if (digitsOnly.length >= 10) digitsOnly.takeLast(10) else ""
+            val normalizedContact = DisplayNameResolver.normalizeContact(cleanQuery)
+            val digitsOnly = DisplayNameResolver.extractDigits(cleanQuery)
+            val last10 = DisplayNameResolver.extractLast10Digits(cleanQuery)
 
-            // 1. Try secure RPC with multiple normalized query variations
-            val queryVariations = mutableListOf(cleanQuery)
+            // 1. Try secure RPC with normalized query variations (works regardless of is_searchable)
+            val queryVariations = linkedSetOf<String>()
+            queryVariations.add(cleanQuery)
             if (cleanQuery.contains("@")) {
-                val lowerEmail = cleanQuery.lowercase()
-                if (lowerEmail != cleanQuery) queryVariations.add(lowerEmail)
-            } else if (last10.length == 10) {
-                if (!queryVariations.contains(last10)) queryVariations.add(last10)
-                val withPlus91 = "+91$last10"
-                if (!queryVariations.contains(withPlus91)) queryVariations.add(withPlus91)
+                queryVariations.add(cleanQuery.lowercase(Locale.US))
+            } else {
+                if (!normalizedContact.isNullOrBlank()) queryVariations.add(normalizedContact)
+                if (digitsOnly.isNotBlank()) queryVariations.add(digitsOnly)
+                if (last10.length == 10) {
+                    queryVariations.add(last10)
+                    queryVariations.add("+91$last10")
+                    queryVariations.add("0$last10")
+                }
             }
 
             for (q in queryVariations) {
@@ -1040,32 +1105,57 @@ class SupabaseAuthService @Inject constructor(
                     val rpcParams = buildJsonObject {
                         put("p_query", q)
                     }
-                    val result = client.postgrest.rpc("lookup_vaulta_contact", rpcParams)
-                        .decodeAs<com.waleed.vaulta.android.data.model.ContactLookupResult>()
-                    if (result.found && !result.userId.isNullOrBlank()) {
-                        return@withContext result
+                    val rawJson = client.postgrest.rpc("lookup_vaulta_contact", rpcParams)
+                        .decodeAs<JsonObject>()
+                    val found = rawJson["found"]?.jsonPrimitive?.booleanOrNull ?: false
+                    val userId = rawJson["user_id"]?.jsonPrimitive?.contentOrNull?.trim()
+                    if (found && !userId.isNullOrBlank()) {
+                        val rpcProfile = ProfileDto(
+                            id = userId,
+                            fullName = rawJson["full_name"]?.jsonPrimitive?.contentOrNull,
+                            displayName = rawJson["display_name"]?.jsonPrimitive?.contentOrNull,
+                            username = rawJson["username"]?.jsonPrimitive?.contentOrNull,
+                            email = rawJson["email"]?.jsonPrimitive?.contentOrNull,
+                            phoneNumber = rawJson["phone_number"]?.jsonPrimitive?.contentOrNull
+                        )
+                        val resolvedName = DisplayNameResolver.resolveDisplayName(
+                            profile = rpcProfile,
+                            fallbackName = rawJson["display_name"]?.jsonPrimitive?.contentOrNull,
+                            fallbackContact = cleanQuery
+                        )
+                        return@withContext com.waleed.vaulta.android.data.model.ContactLookupResult(
+                            found = true,
+                            userId = userId,
+                            displayName = resolvedName
+                        )
                     }
                 } catch (_: Exception) {}
             }
 
-            // 2. Direct lookup fallback against profiles (works regardless of is_searchable)
+            // 2. Direct lookup fallback against profiles
             try {
                 val profile = if (cleanQuery.contains("@")) {
                     client.from("profiles").select {
                         filter {
-                            ilike("email", cleanQuery.lowercase())
+                            ilike("email", cleanQuery.lowercase(Locale.US))
                         }
                     }.decodeList<ProfileDto>().firstOrNull()
-                } else if (last10.length == 10) {
-                    val splitPattern = "%${last10.substring(0, 5)}%${last10.substring(5)}%"
+                } else if (last10.length == 10 || digitsOnly.length >= 6) {
                     client.from("profiles").select {
                         filter {
                             or {
-                                eq("phone_number", last10)
-                                eq("phone_number", "+91$last10")
-                                eq("phone_number", "+91 $last10")
-                                like("phone_number", "%$last10")
-                                ilike("phone_number", splitPattern)
+                                if (digitsOnly.isNotBlank()) {
+                                    eq("phone_number", digitsOnly)
+                                }
+                                if (last10.length == 10) {
+                                    val splitPattern = "%${last10.substring(0, 5)}%${last10.substring(5)}%"
+                                    eq("phone_number", last10)
+                                    eq("phone_number", "+91$last10")
+                                    eq("phone_number", "+91 $last10")
+                                    eq("phone_number", "0$last10")
+                                    like("phone_number", "%$last10")
+                                    ilike("phone_number", splitPattern)
+                                }
                             }
                         }
                     }.decodeList<ProfileDto>().firstOrNull()
@@ -1075,25 +1165,27 @@ class SupabaseAuthService @Inject constructor(
                     return@withContext com.waleed.vaulta.android.data.model.ContactLookupResult(
                         found = true,
                         userId = profile.id,
-                        displayName = profile.displayName?.ifBlank { null }
-                            ?: profile.fullName?.ifBlank { null }
-                            ?: profile.username?.ifBlank { null }
-                            ?: profile.email?.substringBefore("@")
-                            ?: "Vaulta User"
+                        displayName = DisplayNameResolver.resolveDisplayName(
+                            profile = profile,
+                            fallbackContact = cleanQuery
+                        )
                     )
                 }
             } catch (_: Exception) {}
 
             // 3. Fallback to search_vaulta_users
             if (last10.length == 10 || cleanQuery.contains("@")) {
-                val searchKey = if (last10.length == 10) last10 else cleanQuery
+                val searchKey = if (last10.length == 10) last10 else cleanQuery.lowercase(Locale.US)
                 val users = searchVaultaUsers(searchKey)
                 val matched = users.firstOrNull()
                 if (matched != null && matched.userId.isNotBlank()) {
+                    val resolvedName = matched.displayName.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                        ?: DisplayNameResolver.extractContactFallback(cleanQuery)
+                        ?: "Vaulta User"
                     return@withContext com.waleed.vaulta.android.data.model.ContactLookupResult(
                         found = true,
                         userId = matched.userId,
-                        displayName = matched.displayName
+                        displayName = resolvedName
                     )
                 }
             }
@@ -1106,37 +1198,78 @@ class SupabaseAuthService @Inject constructor(
     }
 
     /**
-     * Batch-resolves user display names from public.profiles by user IDs.
+     * Batch-resolves profiles by user IDs using SECURITY DEFINER RPC get_vaulta_user_names(user_ids uuid[]),
+     * with direct public.profiles fallback so names resolve even when is_searchable = false or RLS restricts select.
      */
-    suspend fun fetchDisplayNamesByIds(userIds: List<String>): Map<String, String> = withContext(Dispatchers.IO) {
+    suspend fun fetchUserProfilesByIds(userIds: List<String>): Map<String, ProfileDto> = withContext(Dispatchers.IO) {
         val cleanIds = userIds.map { it.trim() }.filter { it.isNotBlank() && it != "guest" }.distinct()
         if (cleanIds.isEmpty() || !SupabaseClientProvider.isConfigured() || !sessionManager.isLoggedIn()) {
             return@withContext emptyMap()
         }
+        val resultMap = mutableMapOf<String, ProfileDto>()
         try {
             ensureSessionInitialized()
-            val profiles = client.from("profiles").select {
-                filter {
-                    isIn("id", cleanIds)
-                }
-            }.decodeList<ProfileDto>()
 
-            val map = mutableMapOf<String, String>()
-            for (p in profiles) {
-                val uid = p.id?.trim() ?: continue
-                val name = p.displayName?.trim()?.takeIf { it.isNotBlank() && it != "..." }
-                    ?: p.fullName?.trim()?.takeIf { it.isNotBlank() && it != "..." }
-                    ?: p.username?.trim()?.takeIf { it.isNotBlank() && it != "..." }
-                    ?: p.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
-                if (!name.isNullOrBlank()) {
-                    map[uid] = name
+            // 1. Primary: SECURITY DEFINER RPC get_vaulta_user_names(user_ids uuid[])
+            try {
+                val rpcParams = buildJsonObject {
+                    putJsonArray("user_ids") {
+                        cleanIds.forEach { add(JsonPrimitive(it)) }
+                    }
+                }
+                val rows = client.postgrest.rpc("get_vaulta_user_names", rpcParams)
+                    .decodeList<JsonObject>()
+                for (row in rows) {
+                    val uid = row["id"]?.jsonPrimitive?.contentOrNull?.trim() ?: continue
+                    resultMap[uid] = ProfileDto(
+                        id = uid,
+                        fullName = row["full_name"]?.jsonPrimitive?.contentOrNull,
+                        displayName = row["display_name"]?.jsonPrimitive?.contentOrNull,
+                        username = row["username"]?.jsonPrimitive?.contentOrNull,
+                        email = row["email"]?.jsonPrimitive?.contentOrNull,
+                        phoneNumber = row["phone_number"]?.jsonPrimitive?.contentOrNull
+                    )
+                }
+            } catch (rpcErr: Exception) {
+                Log.w(TAG, "Notice calling get_vaulta_user_names RPC, falling back to profiles query: ${rpcErr.message}")
+            }
+
+            // 2. Fallback: direct query for any remaining IDs (succeeds for own profile or open RLS)
+            val missingIds = cleanIds.filter { !resultMap.containsKey(it) }
+            if (missingIds.isNotEmpty()) {
+                try {
+                    val profiles = client.from("profiles").select {
+                        filter {
+                            isIn("id", missingIds)
+                        }
+                    }.decodeList<ProfileDto>()
+                    for (p in profiles) {
+                        val uid = p.id?.trim() ?: continue
+                        resultMap[uid] = p
+                    }
+                } catch (pe: Exception) {
+                    Log.w(TAG, "Notice querying profiles fallback: ${pe.message}")
                 }
             }
-            map
         } catch (e: Exception) {
-            Log.w(TAG, "Notice batch resolving profile names: ${e.message}")
-            emptyMap()
+            Log.w(TAG, "Notice batch resolving profile records: ${e.message}")
         }
+        resultMap
+    }
+
+    /**
+     * Batch-resolves user display names from public.profiles / get_vaulta_user_names RPC by user IDs.
+     */
+    suspend fun fetchDisplayNamesByIds(userIds: List<String>): Map<String, String> = withContext(Dispatchers.IO) {
+        val profiles = fetchUserProfilesByIds(userIds)
+        val map = mutableMapOf<String, String>()
+        for ((uid, p) in profiles) {
+            val resolved = DisplayNameResolver.resolveDisplayName(profile = p)
+            if (!DisplayNameResolver.isPlaceholderName(resolved)) {
+                map[uid] = resolved
+            }
+        }
+        map
     }
 
     /**

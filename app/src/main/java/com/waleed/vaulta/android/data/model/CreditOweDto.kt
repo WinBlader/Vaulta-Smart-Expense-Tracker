@@ -123,7 +123,7 @@ fun JsonObject.toCreditOweEntity(): CreditOweEntity? {
     val id = this["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
     val userId = this["user_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
     val counterpartyId = this["counterparty_id"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
-    val personName = this["person_name"]?.jsonPrimitive?.contentOrNull ?: "Vaulta User"
+    val personName = this["person_name"]?.jsonPrimitive?.contentOrNull?.trim() ?: ""
     val counterpartyContact = this["counterparty_contact"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
     val amount = this["amount"]?.jsonPrimitive?.doubleOrNull
         ?: this["amount"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
