@@ -50,7 +50,7 @@
 ### 2. 🤝 Split Bills & Shared Credit / Owe Ledger
 - **Group Bill Splitting:** Split bills among multiple participants using either **Equal Split** or **Custom Split** amounts, with an option to log your personal share separately.
 - **Dedicated Credit & Owe Ledger:** Keep money owed to you and money you owe separated from personal expense budgets while still reflecting real obligations in net balance calculations.
-- **Contacts & Real-Time Cross-User Sync (v1.5.13):** Pick friends reliably from device contacts (supporting primary phone numbers, emails, and `DISPLAY_NAME_PRIMARY`), resolve real Vaulta profile names automatically via `lookup_vaulta_contact` and `get_vaulta_user_names`, and receive new splits, Credit/Owe records, and settlements within seconds via Supabase Realtime (`credit_owe` & `shared_splits`) and foreground resume sync.
+- **Contacts & Real-Time Cross-User Sync (v1.5.14):** Pick friends reliably from device contacts (supporting primary phone numbers, emails, and `DISPLAY_NAME_PRIMARY`), resolve real Vaulta profile names via `lookup_vaulta_contact` and `get_vaulta_user_names` RPCs (eliminating placeholder `"Vaulta User"` labels), batch-push split bills atomically, and receive instant cross-device updates via auto-reconnecting Supabase Realtime (`credit_owe`, `shared_splits`, `transactions`), 8-second foreground polling fallback, RoomDB v10 offline outbox retry (`isSynced`), and server-side contact auto-linking triggers.
 - **Flexible Settlements:** Settle individual entries, settle entire split groups in one tap, or apply custom partial settlement amounts.
 
 ### 3. ⚡ On-Device Smart SMS Auto-Detection

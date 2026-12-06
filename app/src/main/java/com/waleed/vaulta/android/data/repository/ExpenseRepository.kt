@@ -214,11 +214,30 @@ class ExpenseRepositoryImpl @Inject constructor(
         return null
     }
 
+    private fun sanitizeUiDisplayTitle(
+        candidate: String,
+        contactFallback: String? = null,
+        noteFallback: String? = null,
+        defaultLabel: String = "Shared Contact"
+    ): String {
+        if (!DisplayNameResolver.isPlaceholderName(candidate)) return candidate.trim()
+        DisplayNameResolver.extractContactFallback(contactFallback)?.let { return it }
+        noteFallback?.trim()
+            ?.removeSuffix("[SETTLED]")
+            ?.removeSuffix("(owes you)")
+            ?.removeSuffix("(you owe)")
+            ?.trim()
+            ?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+            ?.let { return it }
+        return defaultLabel
+    }
+
     private fun resolveCreditOweCounterpartyTitle(
         creatorId: String,
         fallbackPersonName: String,
         currentUserName: String,
-        fallbackContact: String? = null
+        fallbackContact: String? = null,
+        fallbackNote: String? = null
     ): String {
         val cachedProfile = resolvedProfileCache[creatorId.trim()]
         val cachedName = getCachedCreatorName(creatorId)
@@ -228,10 +247,16 @@ class ExpenseRepositoryImpl @Inject constructor(
                     !it.equals(currentUserName.trim(), ignoreCase = true)
             }
             ?: cachedName
-        return DisplayNameResolver.resolveDisplayName(
+        val resolved = DisplayNameResolver.resolveDisplayName(
             profile = cachedProfile,
             fallbackName = cleanRowName,
             fallbackContact = fallbackContact
+        )
+        return sanitizeUiDisplayTitle(
+            candidate = resolved,
+            contactFallback = fallbackContact,
+            noteFallback = fallbackNote,
+            defaultLabel = "Friend"
         )
     }
 
@@ -304,13 +329,24 @@ class ExpenseRepositoryImpl @Inject constructor(
                         val isOwedToMe = if (isCreator) co.type.equals("CREDIT", ignoreCase = true) else !co.type.equals("CREDIT", ignoreCase = true)
                         val titleName = if (isCreator) {
                             val cleanEntered = co.personName.trim().takeIf { !DisplayNameResolver.isPlaceholderName(it) }
-                            cleanEntered ?: DisplayNameResolver.resolveDisplayName(
-                                profile = co.counterpartyId?.let { resolvedProfileCache[it.trim()] },
-                                fallbackName = co.personName,
-                                fallbackContact = co.counterpartyContact
+                            sanitizeUiDisplayTitle(
+                                candidate = cleanEntered ?: DisplayNameResolver.resolveDisplayName(
+                                    profile = co.counterpartyId?.let { resolvedProfileCache[it.trim()] },
+                                    fallbackName = co.personName,
+                                    fallbackContact = co.counterpartyContact
+                                ),
+                                contactFallback = co.counterpartyContact,
+                                noteFallback = co.note,
+                                defaultLabel = "Friend"
                             )
                         } else {
-                            resolveCreditOweCounterpartyTitle(co.userId, co.personName, currentUserName)
+                            resolveCreditOweCounterpartyTitle(
+                                creatorId = co.userId,
+                                fallbackPersonName = co.personName,
+                                currentUserName = currentUserName,
+                                fallbackContact = co.counterpartyContact,
+                                fallbackNote = co.note
+                            )
                         }
                         list.add(
                             ExpenseEntity(
@@ -338,17 +374,27 @@ class ExpenseRepositoryImpl @Inject constructor(
                         val isOwedToMe = if (isCreator) ss.direction == "OWED_TO_CREATOR" else ss.direction != "OWED_TO_CREATOR"
                         val personName = if (isCreator) {
                             val cleanEntered = ss.counterpartyName.trim().takeIf { !DisplayNameResolver.isPlaceholderName(it) }
-                            cleanEntered ?: DisplayNameResolver.resolveDisplayName(
-                                profile = ss.counterpartyId?.let { resolvedProfileCache[it.trim()] },
-                                fallbackName = ss.counterpartyName,
-                                fallbackContact = ss.counterpartyContact
+                            sanitizeUiDisplayTitle(
+                                candidate = cleanEntered ?: DisplayNameResolver.resolveDisplayName(
+                                    profile = ss.counterpartyId?.let { resolvedProfileCache[it.trim()] },
+                                    fallbackName = ss.counterpartyName,
+                                    fallbackContact = ss.counterpartyContact
+                                ),
+                                contactFallback = ss.counterpartyContact,
+                                noteFallback = ss.title,
+                                defaultLabel = "Split Member"
                             )
                         } else {
-                            DisplayNameResolver.resolveDisplayName(
-                                profile = resolvedProfileCache[ss.creatorId.trim()],
-                                fallbackName = ss.creatorName.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
-                                    ?: getCachedCreatorName(ss.creatorId),
-                                fallbackContact = ss.creatorContact
+                            sanitizeUiDisplayTitle(
+                                candidate = DisplayNameResolver.resolveDisplayName(
+                                    profile = resolvedProfileCache[ss.creatorId.trim()],
+                                    fallbackName = ss.creatorName.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                                        ?: getCachedCreatorName(ss.creatorId),
+                                    fallbackContact = ss.creatorContact
+                                ),
+                                contactFallback = ss.creatorContact,
+                                noteFallback = ss.title,
+                                defaultLabel = "Split Creator"
                             )
                         }
                         list.add(
@@ -398,13 +444,24 @@ class ExpenseRepositoryImpl @Inject constructor(
                     val noteSuffix = if (isPending) "" else " [SETTLED]"
                     val titleName = if (isCreator) {
                         val cleanEntered = co.personName.trim().takeIf { !DisplayNameResolver.isPlaceholderName(it) }
-                        cleanEntered ?: DisplayNameResolver.resolveDisplayName(
-                            profile = co.counterpartyId?.let { resolvedProfileCache[it.trim()] },
-                            fallbackName = co.personName,
-                            fallbackContact = co.counterpartyContact
+                        sanitizeUiDisplayTitle(
+                            candidate = cleanEntered ?: DisplayNameResolver.resolveDisplayName(
+                                profile = co.counterpartyId?.let { resolvedProfileCache[it.trim()] },
+                                fallbackName = co.personName,
+                                fallbackContact = co.counterpartyContact
+                            ),
+                            contactFallback = co.counterpartyContact,
+                            noteFallback = co.note,
+                            defaultLabel = "Friend"
                         )
                     } else {
-                        resolveCreditOweCounterpartyTitle(co.userId, co.personName, currentUserName)
+                        resolveCreditOweCounterpartyTitle(
+                            creatorId = co.userId,
+                            fallbackPersonName = co.personName,
+                            currentUserName = currentUserName,
+                            fallbackContact = co.counterpartyContact,
+                            fallbackNote = co.note
+                        )
                     }
                     combined.add(
                         ExpenseEntity(
@@ -430,17 +487,27 @@ class ExpenseRepositoryImpl @Inject constructor(
                     val isOwedToMe = if (isCreator) ss.direction == "OWED_TO_CREATOR" else ss.direction != "OWED_TO_CREATOR"
                     val personName = if (isCreator) {
                         val cleanEntered = ss.counterpartyName.trim().takeIf { !DisplayNameResolver.isPlaceholderName(it) }
-                        cleanEntered ?: DisplayNameResolver.resolveDisplayName(
-                            profile = ss.counterpartyId?.let { resolvedProfileCache[it.trim()] },
-                            fallbackName = ss.counterpartyName,
-                            fallbackContact = ss.counterpartyContact
+                        sanitizeUiDisplayTitle(
+                            candidate = cleanEntered ?: DisplayNameResolver.resolveDisplayName(
+                                profile = ss.counterpartyId?.let { resolvedProfileCache[it.trim()] },
+                                fallbackName = ss.counterpartyName,
+                                fallbackContact = ss.counterpartyContact
+                            ),
+                            contactFallback = ss.counterpartyContact,
+                            noteFallback = ss.title,
+                            defaultLabel = "Split Member"
                         )
                     } else {
-                        DisplayNameResolver.resolveDisplayName(
-                            profile = resolvedProfileCache[ss.creatorId.trim()],
-                            fallbackName = ss.creatorName.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
-                                ?: getCachedCreatorName(ss.creatorId),
-                            fallbackContact = ss.creatorContact
+                        sanitizeUiDisplayTitle(
+                            candidate = DisplayNameResolver.resolveDisplayName(
+                                profile = resolvedProfileCache[ss.creatorId.trim()],
+                                fallbackName = ss.creatorName.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                                    ?: getCachedCreatorName(ss.creatorId),
+                                fallbackContact = ss.creatorContact
+                            ),
+                            contactFallback = ss.creatorContact,
+                            noteFallback = ss.title,
+                            defaultLabel = "Split Creator"
                         )
                     }
                     val isPending = ss.status.equals("PENDING", ignoreCase = true)
@@ -565,14 +632,15 @@ class ExpenseRepositoryImpl @Inject constructor(
 
                 val toSave = expense.copy(
                     userId = resolvedUserId,
-                    uuid = stableUuid
+                    uuid = stableUuid,
+                    isSynced = false
                 )
                 dao.insertExpense(toSave)
                 val updated = dao.getAllExpenseForUser(if (resolvedUserId.isNotBlank()) resolvedUserId else userKey).first()
                 budgetManager.checkBudgetAndNotify(updated)
                 recomputeAndPersistBalance(resolvedUserId)
 
-                // Asynchronously sync to Supabase if authenticated (skip guest)
+                // Immediately push to Supabase (marks isSynced = true on success or schedules retry)
                 pushTransactionToCloud(toSave)
                 true
             } catch (e: Exception) {
@@ -594,7 +662,8 @@ class ExpenseRepositoryImpl @Inject constructor(
                 }
                 val toSave = expense.copy(
                     userId = resolvedUserId,
-                    uuid = stableUuid
+                    uuid = stableUuid,
+                    isSynced = false
                 )
                 dao.updateExpense(toSave)
                 val updated = dao.getAllExpenseForUser(if (resolvedUserId.isNotBlank()) resolvedUserId else userKey).first()
@@ -711,7 +780,10 @@ class ExpenseRepositoryImpl @Inject constructor(
         if (SupabaseClientProvider.isConfigured() && !authUid.isNullOrBlank()) {
             val client = SupabaseClientProvider.client
 
-            // 4a. Reinstall Hydration: Restore Cloud Profile details & Settings
+            // 4a-pre. Flush any offline / pending outbox writes BEFORE pulling remote state
+            flushPendingOutbox(effectiveUserId, authUid, fallbackEmail)
+
+            // 4a. Reinstall Hydration: Restore Cloud Profile details & Settings (and backfill blank/placeholder full_name)
             try {
                 val remoteProfile = client.from("profiles").select {
                     filter {
@@ -727,11 +799,39 @@ class ExpenseRepositoryImpl @Inject constructor(
                     }
                 }.decodeSingleOrNull<ProfileDto>()
 
-                if (remoteProfile != null) {
-                    val restoredName = remoteProfile.displayName?.ifBlank { null }
-                        ?: remoteProfile.fullName?.ifBlank { null }
-                        ?: remoteProfile.username?.ifBlank { null }
+                val authUser = client.auth.currentUserOrNull()
+                val authMetaFullName = authUser?.userMetadata?.get("full_name")?.toString()?.trim('"')
+                    ?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                    ?: authUser?.userMetadata?.get("name")?.toString()?.trim('"')
+                        ?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                    ?: authUser?.userMetadata?.get("username")?.toString()?.trim('"')
+                        ?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
 
+                val localUserName = currentUser?.name?.trim()?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                val fallbackRealName = remoteProfile?.fullName?.trim()?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                    ?: remoteProfile?.displayName?.trim()?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                    ?: remoteProfile?.username?.trim()?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                    ?: authMetaFullName
+                    ?: localUserName
+                    ?: fallbackEmail.substringBefore("@").trim().takeIf { it.isNotBlank() }
+                    ?: currentUser?.phoneNumber?.trim()?.takeIf { it.isNotBlank() }?.let { "User ${it.takeLast(4)}" }
+
+                if (remoteProfile != null) {
+                    if (DisplayNameResolver.isPlaceholderName(remoteProfile.fullName) && !fallbackRealName.isNullOrBlank()) {
+                        try {
+                            client.from("profiles").update(
+                                mapOf(
+                                    "full_name" to fallbackRealName,
+                                    "display_name" to (remoteProfile.displayName?.takeIf { !DisplayNameResolver.isPlaceholderName(it) } ?: fallbackRealName),
+                                    "username" to (remoteProfile.username?.takeIf { !DisplayNameResolver.isPlaceholderName(it) } ?: fallbackRealName)
+                                )
+                            ) {
+                                filter { eq("id", authUid) }
+                            }
+                        } catch (_: Exception) {}
+                    }
+
+                    val restoredName = fallbackRealName
                     // Map "EMPTY" or blank phone numbers to "" locally
                     val cleanPhone = remoteProfile.cleanPhoneNumber
 
@@ -751,8 +851,8 @@ class ExpenseRepositoryImpl @Inject constructor(
                     CurrencyManager.setCurrencyByCode(restoredCurrency, effectiveUserId)
 
                     val restoredBudget = remoteProfile.monthlyBudget ?: 0.0
-                    if (restoredBudget > 0.0) {
-                        budgetManager.setMonthlyBudget(restoredBudget)
+                    if (restoredBudget > 0.0 && !budgetManager.hasPendingBudgetSync(effectiveUserId)) {
+                        budgetManager.applyRemoteMonthlyBudget(restoredBudget, effectiveUserId)
                     }
 
                     val restoredInitialBalance = remoteProfile.initialBalance ?: 0.0
@@ -774,96 +874,37 @@ class ExpenseRepositoryImpl @Inject constructor(
                     if (remoteProfile.privacyPolicyAccepted == true) {
                         sessionManager.setPrivacyPolicyAccepted(true, effectiveUserId)
                     }
+                } else if (!fallbackRealName.isNullOrBlank()) {
+                    try {
+                        client.from("profiles").upsert(
+                            ProfileDto(
+                                id = authUid,
+                                username = fallbackRealName,
+                                displayName = fallbackRealName,
+                                fullName = fallbackRealName,
+                                email = fallbackEmail.ifBlank { null },
+                                phoneNumber = currentUser?.phoneNumber?.trim()?.ifBlank { null },
+                                currencyCode = CurrencyManager.getSelectedCurrency().code,
+                                monthlyBudget = budgetManager.getMonthlyBudget()
+                            )
+                        )
+                    } catch (_: Exception) {}
                 }
             } catch (e: Exception) {
                 Log.e("VaultaCloudSync", "Notice restoring cloud profile: ${e.message}", e)
             }
 
-            // 4b. Reinstall Hydration: Restore Cloud Transactions
+            // 4b. Reinstall Hydration: Restore Cloud Transactions (never overwrite unsynced local records)
             try {
-                val remoteTransactions = client.from("transactions").select {
-                    filter {
-                        or {
-                            eq("user_id", authUid)
-                            if (userId != authUid) {
-                                eq("user_id", userId)
-                            }
-                        }
-                    }
-                }.decodeList<RemoteTransactionDto>()
+                val remoteTransactions = pullRemoteTransactionsInternal(
+                    client = client,
+                    effectiveUserId = effectiveUserId,
+                    userId = userId,
+                    authUid = authUid,
+                    fallbackEmail = fallbackEmail
+                )
 
-                val currentLocalList = dao.getExpensesListForUser(effectiveUserId, fallbackEmail)
-
-                for (remote in remoteTransactions) {
-                    val localType = if (remote.isCreditOwe) {
-                        if (remote.creditOweStatus?.equals("YOU_OWE", ignoreCase = true) == true) {
-                            "You Owe"
-                        } else {
-                            "Owed to You"
-                        }
-                    } else if (remote.type.equals("INCOME", ignoreCase = true)) {
-                        "Income"
-                    } else {
-                        "Expense"
-                    }
-
-                    val formattedDate = Utils.formatDayMonthYear(remote.dateMillis)
-
-                    // Find if matching record already exists locally by uuid
-                    val localByUuid = dao.getExpenseByUuid(remote.id)
-                    if (localByUuid != null) {
-                        // Update in place if attributes changed
-                        if (localByUuid.title != remote.title ||
-                            Math.abs(localByUuid.amount - remote.amount) >= 0.001 ||
-                            localByUuid.type != localType ||
-                            localByUuid.note != remote.note) {
-                            dao.updateExpense(
-                                localByUuid.copy(
-                                    title = remote.title,
-                                    amount = remote.amount,
-                                    type = localType,
-                                    date = formattedDate,
-                                    note = remote.note,
-                                    userId = effectiveUserId
-                                )
-                            )
-                        }
-                    } else {
-                        // Check if an existing row matches by title + amount + date without uuid
-                        val matchWithoutUuid = currentLocalList.find { local ->
-                            (local.uuid.isBlank() || local.uuid == remote.id) &&
-                            local.title.equals(remote.title, ignoreCase = true) &&
-                            Math.abs(local.amount - remote.amount) < 0.001 &&
-                            (local.date == formattedDate || Math.abs(Utils.getMillisFromDate(local.date) - remote.dateMillis) < 86400000L)
-                        }
-
-                        if (matchWithoutUuid != null) {
-                            dao.updateExpense(
-                                matchWithoutUuid.copy(
-                                    uuid = remote.id,
-                                    type = localType,
-                                    note = remote.note ?: matchWithoutUuid.note,
-                                    userId = effectiveUserId
-                                )
-                            )
-                        } else {
-                            dao.insertExpense(
-                                ExpenseEntity(
-                                    id = null,
-                                    title = remote.title,
-                                    amount = remote.amount,
-                                    date = formattedDate,
-                                    type = localType,
-                                    userId = effectiveUserId,
-                                    note = remote.note,
-                                    uuid = remote.id
-                                )
-                            )
-                        }
-                    }
-                }
-
-                // 4c. Push any unsynced local rows to Cloud
+                // 4c. Push any unsynced or local-only rows to Cloud
                 val latestLocalList = dao.getExpensesListForUser(effectiveUserId, fallbackEmail)
                 for (local in latestLocalList) {
                     val matchingRemote = remoteTransactions.find { remote ->
@@ -872,7 +913,7 @@ class ExpenseRepositoryImpl @Inject constructor(
                          Math.abs(local.amount - remote.amount) < 0.001 &&
                          Math.abs(Utils.getMillisFromDate(local.date) - remote.dateMillis) < 86400000L)
                     }
-                    val isMissingOrOutdated = matchingRemote == null ||
+                    val isMissingOrOutdated = !local.isSynced || matchingRemote == null ||
                         Math.abs(matchingRemote.amount - local.amount) >= 0.001 ||
                         matchingRemote.title != local.title ||
                         matchingRemote.note != local.note
@@ -907,6 +948,132 @@ class ExpenseRepositoryImpl @Inject constructor(
         }
     }
 
+    private suspend fun flushPendingOutbox(userKey: String, authUid: String, fallbackEmail: String) {
+        if (!SupabaseClientProvider.isConfigured() || userKey.isBlank() || userKey == "guest") return
+        try {
+            budgetManager.syncPendingBudgetToCloud(authUid)
+
+            val unsyncedExpenses = dao.getUnsyncedExpenses(userKey, fallbackEmail)
+            for (expense in unsyncedExpenses) {
+                pushTransactionToCloud(expense)
+            }
+
+            val unsyncedCreditOwe = creditOweDao.getUnsyncedCreditOwe()
+            for (entry in unsyncedCreditOwe) {
+                pushCreditOweToCloud(entry)
+            }
+
+            val unsyncedSplits = sharedSplitDao.getUnsyncedSharedSplits()
+            if (unsyncedSplits.isNotEmpty()) {
+                val unsettledSplits = unsyncedSplits.filter { !it.status.equals("SETTLED", ignoreCase = true) }
+                if (unsettledSplits.isNotEmpty()) {
+                    pushSharedSplitsBatchToCloud(unsettledSplits)
+                }
+                val settledSplits = unsyncedSplits.filter { it.status.equals("SETTLED", ignoreCase = true) }
+                for (split in settledSplits) {
+                    pushSharedSplitSettlementToCloud(split.id, System.currentTimeMillis(), split)
+                }
+            }
+
+            val unsyncedRecaps = moneyRecapDao.getUnsyncedMoneyRecaps(userKey)
+            for (recap in unsyncedRecaps) {
+                pushMoneyRecapToCloud(recap)
+            }
+        } catch (e: Exception) {
+            Log.w("VaultaCloudSync", "Outbox flush notice: ${e.message}")
+        }
+    }
+
+    private suspend fun pullRemoteTransactionsInternal(
+        client: io.github.jan.supabase.SupabaseClient,
+        effectiveUserId: String,
+        userId: String,
+        authUid: String,
+        fallbackEmail: String
+    ): List<RemoteTransactionDto> {
+        val remoteTransactions = client.from("transactions").select {
+            filter {
+                or {
+                    eq("user_id", authUid)
+                    if (userId != authUid) {
+                        eq("user_id", userId)
+                    }
+                }
+            }
+        }.decodeList<RemoteTransactionDto>()
+
+        val currentLocalList = dao.getExpensesListForUser(effectiveUserId, fallbackEmail)
+        for (remote in remoteTransactions) {
+            val formattedDate = Utils.formatDateToHumanReadableForm(remote.dateMillis)
+            val localType = when {
+                remote.isCreditOwe && remote.creditOweStatus.equals("YOU_OWE", ignoreCase = true) -> "You Owe"
+                remote.isCreditOwe -> "Owed to You"
+                remote.type.equals("INCOME", ignoreCase = true) -> "Income"
+                else -> "Expense"
+            }
+
+            val localByUuid = currentLocalList.find { it.uuid == remote.id }
+            if (localByUuid != null) {
+                if (!localByUuid.isSynced) {
+                    // Never overwrite unsynced local edits before outbox flush finishes
+                    continue
+                }
+                val differs = localByUuid.title != remote.title ||
+                    Math.abs(localByUuid.amount - remote.amount) >= 0.001 ||
+                    localByUuid.type != localType ||
+                    localByUuid.note != remote.note ||
+                    localByUuid.date != formattedDate
+                if (differs) {
+                    dao.updateExpense(
+                        localByUuid.copy(
+                            title = remote.title,
+                            amount = remote.amount,
+                            date = formattedDate,
+                            type = localType,
+                            note = remote.note,
+                            userId = effectiveUserId,
+                            isSynced = true
+                        )
+                    )
+                }
+            } else {
+                val matchWithoutUuid = currentLocalList.find { local ->
+                    local.uuid.isBlank() &&
+                    local.title.equals(remote.title, ignoreCase = true) &&
+                    Math.abs(local.amount - remote.amount) < 0.001 &&
+                    (local.date == formattedDate || Math.abs(Utils.getMillisFromDate(local.date) - remote.dateMillis) < 86400000L)
+                }
+
+                if (matchWithoutUuid != null) {
+                    dao.updateExpense(
+                        matchWithoutUuid.copy(
+                            uuid = remote.id,
+                            type = localType,
+                            note = remote.note ?: matchWithoutUuid.note,
+                            userId = effectiveUserId,
+                            isSynced = true
+                        )
+                    )
+                } else {
+                    dao.insertExpense(
+                        ExpenseEntity(
+                            id = null,
+                            title = remote.title,
+                            amount = remote.amount,
+                            date = formattedDate,
+                            type = localType,
+                            userId = effectiveUserId,
+                            note = remote.note,
+                            uuid = remote.id,
+                            isSynced = true
+                        )
+                    )
+                }
+            }
+        }
+        return remoteTransactions
+    }
+
     override suspend fun syncLedgerDelta(): Unit = withContext(Dispatchers.IO) {
         if (!SupabaseClientProvider.isConfigured()) return@withContext
         val userKey = sessionManager.getCurrentUserKey()
@@ -918,7 +1085,13 @@ class ExpenseRepositoryImpl @Inject constructor(
                 val user = sessionManager.currentUser.value
                 val email = user?.email ?: ""
                 val phone = user?.phoneNumber ?: ""
+                flushPendingOutbox(userKey, authUid, email)
                 coroutineScope {
+                    launch {
+                        try {
+                            pullRemoteTransactionsInternal(SupabaseClientProvider.client, userKey, userKey, authUid, email)
+                        } catch (_: Exception) {}
+                    }
                     launch { syncSharedSplitsInternal(userKey, authUid, email, phone) }
                     launch { syncCreditOweInternal(userKey, authUid, email, phone) }
                 }
@@ -953,36 +1126,67 @@ class ExpenseRepositoryImpl @Inject constructor(
                 activeRealtimeUserId = authUid
 
                 realtimeJob = realtimeScope.launch {
-                    try {
-                        val client = SupabaseClientProvider.client
-                        val channel = client.realtime.channel("vaulta-ledger-$authUid")
-                        activeRealtimeChannel = channel
+                    var backoffMs = 2_000L
+                    while (activeRealtimeUserId == authUid) {
+                        try {
+                            val client = SupabaseClientProvider.client
+                            val channel = client.realtime.channel("vaulta-live-$authUid")
+                            activeRealtimeChannel = channel
 
-                        val creditOweChanges = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
-                            table = "credit_owe"
-                        }
-                        val sharedSplitChanges = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
-                            table = "shared_splits"
-                        }
-
-                        launch {
-                            creditOweChanges.collect {
-                                Log.d("VaultaRealtime", "Realtime change detected on public.credit_owe")
-                                triggerDebouncedDeltaSync()
+                            val creditOweChanges = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+                                table = "credit_owe"
                             }
-                        }
-                        launch {
-                            sharedSplitChanges.collect {
-                                Log.d("VaultaRealtime", "Realtime change detected on public.shared_splits")
-                                triggerDebouncedDeltaSync()
+                            val sharedSplitChanges = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+                                table = "shared_splits"
                             }
-                        }
+                            val transactionChanges = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+                                table = "transactions"
+                            }
 
-                        channel.subscribe(blockUntilSubscribed = true)
-                        Log.d("VaultaRealtime", "Subscribed to Supabase Realtime for credit_owe & shared_splits (uid=$authUid)")
-                    } catch (e: Exception) {
-                        Log.w("VaultaRealtime", "Notice subscribing to Supabase Realtime: ${e.message}")
-                        activeRealtimeUserId = null
+                            val c1 = launch {
+                                creditOweChanges.collect {
+                                    Log.d("VaultaRealtime", "Realtime change detected on public.credit_owe")
+                                    triggerDebouncedDeltaSync()
+                                }
+                            }
+                            val c2 = launch {
+                                sharedSplitChanges.collect {
+                                    Log.d("VaultaRealtime", "Realtime change detected on public.shared_splits")
+                                    triggerDebouncedDeltaSync()
+                                }
+                            }
+                            val c3 = launch {
+                                transactionChanges.collect {
+                                    Log.d("VaultaRealtime", "Realtime change detected on public.transactions")
+                                    triggerDebouncedDeltaSync()
+                                }
+                            }
+
+                            channel.subscribe(blockUntilSubscribed = true)
+                            Log.d("VaultaRealtime", "Subscribed to Supabase Realtime for credit_owe, shared_splits & transactions (uid=$authUid)")
+                            backoffMs = 2_000L
+
+                            // Suspend while socket stays connected; auto-reconnect if dropped
+                            channel.status.first { status ->
+                                status == RealtimeChannel.Status.UNSUBSCRIBED
+                            }
+                            c1.cancel()
+                            c2.cancel()
+                            c3.cancel()
+                            if (activeRealtimeUserId != authUid) break
+                            Log.w("VaultaRealtime", "Realtime channel dropped; reconnecting...")
+                        } catch (e: Exception) {
+                            if (activeRealtimeUserId != authUid) break
+                            Log.w("VaultaRealtime", "Realtime error (${e.message}); retrying in ${backoffMs}ms")
+                        }
+                        try {
+                            activeRealtimeChannel?.let { ch ->
+                                SupabaseClientProvider.client.realtime.removeChannel(ch)
+                            }
+                        } catch (_: Exception) {}
+                        activeRealtimeChannel = null
+                        delay(backoffMs)
+                        backoffMs = (backoffMs * 2).coerceAtMost(15_000L)
                     }
                 }
             }
@@ -1073,6 +1277,7 @@ class ExpenseRepositoryImpl @Inject constructor(
             )
 
             client.from("transactions").upsert(remoteDto)
+            dao.markExpenseSynced(stableUuid)
             Log.d("VaultaCloudSync", "Successfully pushed transaction $stableUuid to Supabase for auth user $authUid")
         } catch (e: Exception) {
             Log.e("VaultaCloudSync", "Failed pushing transaction ${expense.uuid} to Supabase: ${e.message}", e)
@@ -1236,7 +1441,8 @@ class ExpenseRepositoryImpl @Inject constructor(
                     return@withLock true
                 }
                 val normalizedSplit = split.copy(
-                    counterpartyContact = normalizeContactForSync(split.counterpartyContact) ?: split.counterpartyContact?.trim()?.ifBlank { null }
+                    counterpartyContact = normalizeContactForSync(split.counterpartyContact) ?: split.counterpartyContact?.trim()?.ifBlank { null },
+                    isSynced = false
                 )
                 val now = System.currentTimeMillis()
                 val dedupKey = buildSplitDedupKey(listOf(normalizedSplit))
@@ -1264,7 +1470,8 @@ class ExpenseRepositoryImpl @Inject constructor(
                 if (splits.isEmpty()) return@withLock true
                 val normalizedSplits = splits.map { s ->
                     s.copy(
-                        counterpartyContact = normalizeContactForSync(s.counterpartyContact) ?: s.counterpartyContact?.trim()?.ifBlank { null }
+                        counterpartyContact = normalizeContactForSync(s.counterpartyContact) ?: s.counterpartyContact?.trim()?.ifBlank { null },
+                        isSynced = false
                     )
                 }
                 val now = System.currentTimeMillis()
@@ -1277,9 +1484,8 @@ class ExpenseRepositoryImpl @Inject constructor(
                 recentInsertTimestamps[dedupKey] = now
 
                 sharedSplitDao.insertSharedSplits(normalizedSplits)
-                for (split in normalizedSplits) {
-                    pushSharedSplitToCloud(split)
-                }
+                // Atomic single batch push so no participant rows are dropped
+                pushSharedSplitsBatchToCloud(normalizedSplits)
                 recomputeAndPersistBalance()
                 true
             } catch (e: Exception) {
@@ -1293,7 +1499,8 @@ class ExpenseRepositoryImpl @Inject constructor(
         repoWriteMutex.withLock {
             try {
                 val normalizedSplit = split.copy(
-                    counterpartyContact = normalizeContactForSync(split.counterpartyContact) ?: split.counterpartyContact?.trim()?.ifBlank { null }
+                    counterpartyContact = normalizeContactForSync(split.counterpartyContact) ?: split.counterpartyContact?.trim()?.ifBlank { null },
+                    isSynced = false
                 )
                 sharedSplitDao.updateSharedSplit(normalizedSplit)
                 pushSharedSplitToCloud(normalizedSplit)
@@ -1314,47 +1521,55 @@ class ExpenseRepositoryImpl @Inject constructor(
                     return@withLock true
                 }
                 val now = System.currentTimeMillis()
-                sharedSplitDao.updateStatus(id, "SETTLED")
+                sharedSplitDao.updateStatusWithSyncFlag(id, "SETTLED", false)
                 val split = sharedSplitDao.getSharedSplitById(id)
-                if (SupabaseClientProvider.isConfigured()) {
-                    val authUid = ensureAuthenticatedSession()
-                    if (!authUid.isNullOrBlank()) {
-                        try {
-                            val payload = buildJsonObject {
-                                put("is_settled", true)
-                                put("settled_at", now)
-                            }
-                            SupabaseClientProvider.client.from("shared_splits").update(payload) {
-                                filter {
-                                    eq("id", id)
-                                }
-                            }
-                        } catch (e: Exception) {
-                            if (isSchemaColumnMismatchError(e)) {
-                                try {
-                                    val legacyPayload = buildJsonObject {
-                                        put("status", "SETTLED")
-                                    }
-                                    SupabaseClientProvider.client.from("shared_splits").update(legacyPayload) {
-                                        filter { eq("id", id) }
-                                    }
-                                } catch (le: Exception) {
-                                    Log.e("VaultaSync", "Failed legacy shared_splits settle update for $id: ${le.message}", le)
-                                }
-                            } else {
-                                Log.e("VaultaSync", "Error updating settled status on shared_splits $id, falling back to upsert: ${e.message}", e)
-                                if (split != null) {
-                                    pushSharedSplitToCloud(split)
-                                }
-                            }
-                        }
-                    }
-                }
+                pushSharedSplitSettlementToCloud(id, now, split)
                 recomputeAndPersistBalance()
                 true
             } catch (e: Exception) {
                 Log.e("VaultaSync", "Error settling shared split $id: ${e.message}", e)
                 false
+            }
+        }
+    }
+
+    private suspend fun pushSharedSplitSettlementToCloud(id: String, now: Long, fallbackSplit: SharedSplitEntity?) {
+        if (!SupabaseClientProvider.isConfigured()) return
+        val authUid = ensureAuthenticatedSession()
+        if (authUid.isNullOrBlank()) {
+            context?.let { CloudSyncWorker.enqueue(it) }
+            return
+        }
+        try {
+            val payload = buildJsonObject {
+                put("is_settled", true)
+                put("settled_at", now)
+            }
+            SupabaseClientProvider.client.from("shared_splits").update(payload) {
+                filter { eq("id", id) }
+            }
+            sharedSplitDao.markSharedSplitSynced(id)
+        } catch (e: Exception) {
+            if (isSchemaColumnMismatchError(e)) {
+                try {
+                    val legacyPayload = buildJsonObject {
+                        put("status", "SETTLED")
+                    }
+                    SupabaseClientProvider.client.from("shared_splits").update(legacyPayload) {
+                        filter { eq("id", id) }
+                    }
+                    sharedSplitDao.markSharedSplitSynced(id)
+                } catch (le: Exception) {
+                    Log.e("VaultaSync", "Failed legacy shared_splits settle update for $id: ${le.message}", le)
+                    context?.let { CloudSyncWorker.enqueue(it) }
+                }
+            } else {
+                Log.e("VaultaSync", "Error updating settled status on shared_splits $id, falling back to upsert: ${e.message}", e)
+                if (fallbackSplit != null) {
+                    pushSharedSplitToCloud(fallbackSplit)
+                } else {
+                    context?.let { CloudSyncWorker.enqueue(it) }
+                }
             }
         }
     }
@@ -1444,15 +1659,47 @@ class ExpenseRepositoryImpl @Inject constructor(
             val parsedRemote = remoteJsonRows.mapNotNull { it.toSharedSplitEntity() }
 
             // Resolve creator & counterparty profiles via SECURITY DEFINER RPC get_vaulta_user_names(user_ids)
+            val existingLocalSplits = sharedSplitDao.getAllSharedSplitsForSync(userKey)
             val foreignIds = (parsedRemote.map { it.creatorId.trim() } +
-                parsedRemote.mapNotNull { it.counterpartyId?.trim() })
-                .filter { it.isNotBlank() && it != authUid && it != userKey }
+                parsedRemote.mapNotNull { it.counterpartyId?.trim() } +
+                existingLocalSplits.map { it.creatorId.trim() } +
+                existingLocalSplits.mapNotNull { it.counterpartyId?.trim() })
+                .filter { it.isNotBlank() && it != authUid && it != userKey && isValidUuid(it) }
                 .distinct()
             val resolvedProfiles = if (foreignIds.isNotEmpty()) {
                 supabaseAuthService.fetchUserProfilesByIds(foreignIds)
             } else emptyMap()
             for ((uid, profile) in resolvedProfiles) {
                 cacheCreatorProfile(uid, profile)
+            }
+
+            // Clean up any stale "Vaulta User" / "..." placeholders already sitting in RoomDB
+            for (localExisting in existingLocalSplits) {
+                if (DisplayNameResolver.isPlaceholderName(localExisting.creatorName) ||
+                    DisplayNameResolver.isPlaceholderName(localExisting.counterpartyName)
+                ) {
+                    val crProfile = resolvedProfiles[localExisting.creatorId.trim()] ?: resolvedProfileCache[localExisting.creatorId.trim()]
+                    val cpProfile = localExisting.counterpartyId?.trim()?.let { resolvedProfiles[it] ?: resolvedProfileCache[it] }
+                    val fixedCreator = DisplayNameResolver.resolveDisplayName(
+                        profile = crProfile,
+                        fallbackName = localExisting.creatorName.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                            ?: getCachedCreatorName(localExisting.creatorId),
+                        fallbackContact = localExisting.creatorContact
+                    )
+                    val fixedCp = DisplayNameResolver.resolveDisplayName(
+                        profile = cpProfile,
+                        fallbackName = localExisting.counterpartyName,
+                        fallbackContact = localExisting.counterpartyContact
+                    )
+                    if (fixedCreator != localExisting.creatorName || fixedCp != localExisting.counterpartyName) {
+                        sharedSplitDao.updateSharedSplit(
+                            localExisting.copy(
+                                creatorName = fixedCreator,
+                                counterpartyName = fixedCp
+                            )
+                        )
+                    }
+                }
             }
 
             val remoteSplits = parsedRemote.map { split ->
@@ -1479,6 +1726,10 @@ class ExpenseRepositoryImpl @Inject constructor(
             }
 
             for (remote in remoteSplits) {
+                val existingLocal = sharedSplitDao.getSharedSplitById(remote.id)
+                if (existingLocal != null && !existingLocal.isSynced) {
+                    continue
+                }
                 // Auto-backfill counterparty_id if contact matches current user's normalized email or phone
                 val phoneMatches = DisplayNameResolver.contactsMatch(remote.counterpartyContact, phone) ||
                     DisplayNameResolver.contactsMatch(remote.counterpartyContact, normalizedPhone)
@@ -1487,7 +1738,10 @@ class ExpenseRepositoryImpl @Inject constructor(
 
                 val effectiveCounterpartyId = if (shouldClaimCounterparty) authUid else remote.counterpartyId
 
-                val entity = remote.copy(counterpartyId = effectiveCounterpartyId)
+                val entity = remote.copy(
+                    counterpartyId = effectiveCounterpartyId,
+                    isSynced = true
+                )
                 sharedSplitDao.insertSharedSplit(entity)
 
                 if (shouldClaimCounterparty) {
@@ -1506,12 +1760,11 @@ class ExpenseRepositoryImpl @Inject constructor(
                 }
             }
 
-            // 2. Pending-sync retry: push any local splits missing remotely, needing link, or locally settled
             val localCreated = (sharedSplitDao.getSplitsCreatedByUser(userKey) +
                 (if (authUid != userKey) sharedSplitDao.getSplitsCreatedByUser(authUid) else emptyList()))
                 .distinctBy { it.id }
 
-            for (local in localCreated) {
+            val splitsToBatchPush = localCreated.filter { local ->
                 val remoteMatch = remoteSplits.firstOrNull { it.id == local.id }
                 val needsLink = remoteMatch != null &&
                     remoteMatch.counterpartyId.isNullOrBlank() &&
@@ -1519,9 +1772,10 @@ class ExpenseRepositoryImpl @Inject constructor(
                 val needsSettlementPush = remoteMatch != null &&
                     local.status.equals("SETTLED", ignoreCase = true) &&
                     !remoteMatch.status.equals("SETTLED", ignoreCase = true)
-                if (remoteMatch == null || needsLink || needsSettlementPush) {
-                    pushSharedSplitToCloud(local)
-                }
+                remoteMatch == null || !local.isSynced || needsLink || needsSettlementPush
+            }
+            if (splitsToBatchPush.isNotEmpty()) {
+                pushSharedSplitsBatchToCloud(splitsToBatchPush)
             }
         } catch (e: Exception) {
             Log.e("VaultaSync", "Failed syncing shared_splits: ${e.message}", e)
@@ -1540,74 +1794,81 @@ class ExpenseRepositoryImpl @Inject constructor(
         return supabaseAuthService.setIsSearchable(isSearchable)
     }
 
-    private suspend fun pushSharedSplitToCloud(split: SharedSplitEntity) {
+    private suspend fun pushSharedSplitsBatchToCloud(splits: List<SharedSplitEntity>) {
+        if (splits.isEmpty()) return
         if (!SupabaseClientProvider.isConfigured()) return
         val authUid = ensureAuthenticatedSession()
         if (authUid.isNullOrBlank()) {
-            Log.e("VaultaSync", "Cannot push shared_split ${split.id}: no active authenticated Supabase session")
+            Log.e("VaultaSync", "Cannot batch-push ${splits.size} shared_splits: no active authenticated Supabase session")
+            context?.let { CloudSyncWorker.enqueue(it) }
             return
         }
         try {
-            var counterpartyId = split.counterpartyId?.trim()?.takeIf { isValidUuid(it) }
-            val normalizedContact = normalizeContactForSync(split.counterpartyContact)
-            val contactToLookup = split.counterpartyContact?.trim()
-            if (counterpartyId == null && !contactToLookup.isNullOrBlank()) {
-                val lookup = lookupVaultaContact(contactToLookup)
-                if (lookup.found && isValidUuid(lookup.userId)) {
-                    counterpartyId = lookup.userId?.trim()
-                    val updatedEntity = split.copy(
-                        counterpartyId = counterpartyId,
-                        counterpartyContact = normalizedContact ?: contactToLookup
-                    )
-                    sharedSplitDao.updateSharedSplit(updatedEntity)
+            val currentSessionUser = sessionManager.currentUser.value
+            val preparedSplits = mutableListOf<SharedSplitEntity>()
+
+            for (split in splits) {
+                var counterpartyId = split.counterpartyId?.trim()?.takeIf { isValidUuid(it) }
+                val normalizedContact = normalizeContactForSync(split.counterpartyContact)
+                val contactToLookup = split.counterpartyContact?.trim()
+                if (counterpartyId == null && !contactToLookup.isNullOrBlank()) {
+                    val lookup = lookupVaultaContact(contactToLookup)
+                    if (lookup.found && isValidUuid(lookup.userId)) {
+                        counterpartyId = lookup.userId?.trim()
+                    }
                 }
+                val resolvedCreatorId = if (isValidUuid(split.creatorId)) split.creatorId.trim() else authUid
+                val resolvedCreatorName = DisplayNameResolver.resolveDisplayName(
+                    profile = resolvedProfileCache[resolvedCreatorId],
+                    fallbackName = split.creatorName.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                        ?: currentSessionUser?.name?.takeIf { !DisplayNameResolver.isPlaceholderName(it) },
+                    fallbackContact = currentSessionUser?.email?.ifBlank { currentSessionUser.phoneNumber }
+                )
+                val prepared = split.copy(
+                    creatorId = resolvedCreatorId,
+                    creatorName = resolvedCreatorName,
+                    counterpartyId = counterpartyId,
+                    counterpartyContact = normalizedContact ?: split.counterpartyContact?.trim()?.ifBlank { null }
+                )
+                if (counterpartyId != split.counterpartyId || resolvedCreatorName != split.creatorName) {
+                    sharedSplitDao.updateSharedSplit(prepared)
+                }
+                preparedSplits.add(prepared)
             }
 
-            val resolvedCreatorId = if (isValidUuid(split.creatorId)) split.creatorId.trim() else authUid
-            val currentSessionUser = sessionManager.currentUser.value
-            val resolvedCreatorName = DisplayNameResolver.resolveDisplayName(
-                profile = resolvedProfileCache[resolvedCreatorId],
-                fallbackName = split.creatorName.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
-                    ?: currentSessionUser?.name?.takeIf { !DisplayNameResolver.isPlaceholderName(it) },
-                fallbackContact = currentSessionUser?.email?.ifBlank { currentSessionUser.phoneNumber }
-            )
-
-            val preparedSplit = split.copy(
-                creatorId = resolvedCreatorId,
-                creatorName = resolvedCreatorName,
-                counterpartyId = counterpartyId,
-                counterpartyContact = normalizedContact ?: split.counterpartyContact?.trim()?.ifBlank { null }
-            )
-
             val client = SupabaseClientProvider.client
-            val primaryDto = preparedSplit.toDto(resolvedCreatorId = resolvedCreatorId)
+            val primaryDtos = preparedSplits.map {
+                it.toDto(resolvedCreatorId = if (isValidUuid(it.creatorId)) it.creatorId else authUid)
+            }
             var pushed = false
             for (attempt in 1..2) {
                 try {
-                    client.from("shared_splits").upsert(primaryDto) {
+                    client.from("shared_splits").upsert(primaryDtos) {
                         onConflict = "id"
                     }
-                    Log.d("VaultaSync", "Successfully pushed shared_split ${split.id} to Supabase (primary schema, attempt=$attempt)")
+                    preparedSplits.forEach { sharedSplitDao.markSharedSplitSynced(it.id) }
+                    Log.d("VaultaSync", "Atomically batch-pushed ${preparedSplits.size} shared_splits to Supabase (attempt=$attempt)")
                     pushed = true
                     break
                 } catch (primaryErr: Exception) {
                     if (isSchemaColumnMismatchError(primaryErr)) {
-                        Log.w("VaultaSync", "Primary shared_splits upsert schema mismatch (${primaryErr.message}), retrying legacy schema")
-                        val legacyDto = preparedSplit.toLegacyDto(
-                            resolvedCreatorId = resolvedCreatorId,
-                            resolvedCreatorName = resolvedCreatorName
-                        )
-                        client.from("shared_splits").upsert(legacyDto) {
+                        val legacyDtos = preparedSplits.map {
+                            it.toLegacyDto(
+                                resolvedCreatorId = if (isValidUuid(it.creatorId)) it.creatorId else authUid,
+                                resolvedCreatorName = it.creatorName
+                            )
+                        }
+                        client.from("shared_splits").upsert(legacyDtos) {
                             onConflict = "id"
                         }
-                        Log.d("VaultaSync", "Successfully pushed shared_split ${split.id} to Supabase (legacy schema)")
+                        preparedSplits.forEach { sharedSplitDao.markSharedSplitSynced(it.id) }
                         pushed = true
                         break
                     } else if (attempt == 1) {
-                        Log.w("VaultaSync", "Transient error pushing shared_split ${split.id}, retrying immediately: ${primaryErr.message}")
-                        delay(500L)
+                        Log.w("VaultaSync", "Transient error batch-pushing shared_splits, retrying immediately: ${primaryErr.message}")
+                        delay(400L)
                     } else {
-                        Log.e("VaultaSync", "Failed pushing shared_split ${split.id} to Supabase: ${primaryErr.message}", primaryErr)
+                        Log.e("VaultaSync", "Failed batch-pushing shared_splits to Supabase: ${primaryErr.message}", primaryErr)
                     }
                 }
             }
@@ -1615,9 +1876,13 @@ class ExpenseRepositoryImpl @Inject constructor(
                 context?.let { CloudSyncWorker.enqueue(it) }
             }
         } catch (e: Exception) {
-            Log.e("VaultaSync", "Error in pushSharedSplitToCloud ${split.id}: ${e.message}", e)
+            Log.e("VaultaSync", "Error in pushSharedSplitsBatchToCloud: ${e.message}", e)
             context?.let { CloudSyncWorker.enqueue(it) }
         }
+    }
+
+    private suspend fun pushSharedSplitToCloud(split: SharedSplitEntity) {
+        pushSharedSplitsBatchToCloud(listOf(split))
     }
 
     // ==========================================
@@ -1644,7 +1909,8 @@ class ExpenseRepositoryImpl @Inject constructor(
                     return@withLock true
                 }
                 val normalizedEntry = entry.copy(
-                    counterpartyContact = normalizeContactForSync(entry.counterpartyContact) ?: entry.counterpartyContact?.trim()?.ifBlank { null }
+                    counterpartyContact = normalizeContactForSync(entry.counterpartyContact) ?: entry.counterpartyContact?.trim()?.ifBlank { null },
+                    isSynced = false
                 )
                 val now = System.currentTimeMillis()
                 val dedupKey = buildCreditOweDedupKey(normalizedEntry)
@@ -1670,7 +1936,8 @@ class ExpenseRepositoryImpl @Inject constructor(
         repoWriteMutex.withLock {
             try {
                 val normalizedEntry = entry.copy(
-                    counterpartyContact = normalizeContactForSync(entry.counterpartyContact) ?: entry.counterpartyContact?.trim()?.ifBlank { null }
+                    counterpartyContact = normalizeContactForSync(entry.counterpartyContact) ?: entry.counterpartyContact?.trim()?.ifBlank { null },
+                    isSynced = false
                 )
                 creditOweDao.updateCreditOwe(normalizedEntry)
                 pushCreditOweToCloud(normalizedEntry)
@@ -1691,49 +1958,61 @@ class ExpenseRepositoryImpl @Inject constructor(
                     return@withLock true
                 }
                 val now = System.currentTimeMillis()
-                creditOweDao.updateStatus(id, "SETTLED", now)
+                creditOweDao.updateStatusWithSyncFlag(id, "SETTLED", now, false)
                 val entry = creditOweDao.getCreditOweById(id)
-                if (SupabaseClientProvider.isConfigured()) {
-                    val authUid = ensureAuthenticatedSession()
-                    if (!authUid.isNullOrBlank()) {
-                        val client = SupabaseClientProvider.client
-                        try {
-                            val payload = buildJsonObject {
-                                put("is_settled", true)
-                                put("settled_at", now)
-                            }
-                            client.from("credit_owe").update(payload) {
-                                filter {
-                                    eq("id", id)
-                                }
-                            }
-                        } catch (e: Exception) {
-                            if (isSchemaColumnMismatchError(e)) {
-                                try {
-                                    val legacyPayload = buildJsonObject {
-                                        put("status", "SETTLED")
-                                        put("settled_at", now)
-                                    }
-                                    client.from("credit_owe").update(legacyPayload) {
-                                        filter { eq("id", id) }
-                                    }
-                                } catch (le: Exception) {
-                                    Log.e("VaultaSync", "Failed legacy credit_owe settle update $id: ${le.message}", le)
-                                }
-                            } else {
-                                Log.e("VaultaSync", "Error updating settled status on credit_owe $id, falling back to upsert: ${e.message}", e)
-                                if (entry != null) {
-                                    pushCreditOweToCloud(entry)
-                                }
-                            }
-                        }
-                    }
-                }
+                pushCreditOweSettlementToCloud(id, now, entry)
                 recomputeAndPersistBalance()
                 true
             } catch (e: Exception) {
                 Log.e("VaultaSync", "Error settling credit_owe $id: ${e.message}", e)
                 false
+            }
+        }
+    }
+
+    private suspend fun pushCreditOweSettlementToCloud(
+        id: String,
+        now: Long,
+        fallbackEntry: com.waleed.vaulta.android.data.model.CreditOweEntity?
+    ) {
+        if (!SupabaseClientProvider.isConfigured()) return
+        val authUid = ensureAuthenticatedSession()
+        if (authUid.isNullOrBlank()) {
+            context?.let { CloudSyncWorker.enqueue(it) }
+            return
+        }
+        val client = SupabaseClientProvider.client
+        try {
+            val payload = buildJsonObject {
+                put("is_settled", true)
+                put("settled_at", now)
+            }
+            client.from("credit_owe").update(payload) {
+                filter { eq("id", id) }
+            }
+            creditOweDao.markCreditOweSynced(id)
+        } catch (e: Exception) {
+            if (isSchemaColumnMismatchError(e)) {
+                try {
+                    val legacyPayload = buildJsonObject {
+                        put("status", "SETTLED")
+                        put("settled_at", now)
+                    }
+                    client.from("credit_owe").update(legacyPayload) {
+                        filter { eq("id", id) }
+                    }
+                    creditOweDao.markCreditOweSynced(id)
+                } catch (le: Exception) {
+                    Log.e("VaultaSync", "Failed legacy credit_owe settle update $id: ${le.message}", le)
+                    context?.let { CloudSyncWorker.enqueue(it) }
+                }
+            } else {
+                Log.e("VaultaSync", "Error updating settled status on credit_owe $id, falling back to upsert: ${e.message}", e)
+                if (fallbackEntry != null) {
+                    pushCreditOweToCloud(fallbackEntry)
+                } else {
+                    context?.let { CloudSyncWorker.enqueue(it) }
+                }
             }
         }
     }
@@ -1827,9 +2106,12 @@ class ExpenseRepositoryImpl @Inject constructor(
             val remoteEntries = remoteJsonRows.mapNotNull { it.toCreditOweEntity() }
 
             // Resolve creator & counterparty profiles via SECURITY DEFINER RPC get_vaulta_user_names(user_ids)
+            val existingLocalCreditOwes = creditOweDao.getAllCreditOweForSync(userKey)
             val foreignIds = (remoteEntries.map { it.userId.trim() } +
-                remoteEntries.mapNotNull { it.counterpartyId?.trim() })
-                .filter { it.isNotBlank() && it != authUid && it != userKey }
+                remoteEntries.mapNotNull { it.counterpartyId?.trim() } +
+                existingLocalCreditOwes.map { it.userId.trim() } +
+                existingLocalCreditOwes.mapNotNull { it.counterpartyId?.trim() })
+                .filter { it.isNotBlank() && it != authUid && it != userKey && isValidUuid(it) }
                 .distinct()
             if (foreignIds.isNotEmpty()) {
                 val resolvedProfiles = supabaseAuthService.fetchUserProfilesByIds(foreignIds)
@@ -1838,7 +2120,31 @@ class ExpenseRepositoryImpl @Inject constructor(
                 }
             }
 
+            // Overwrite any stale "Vaulta User" / "..." placeholder already stored in local credit_owe rows
+            for (localExisting in existingLocalCreditOwes) {
+                if (DisplayNameResolver.isPlaceholderName(localExisting.personName)) {
+                    val targetProfileId = if (localExisting.userId == authUid || localExisting.userId == userKey) {
+                        localExisting.counterpartyId
+                    } else {
+                        localExisting.userId
+                    }
+                    val profile = targetProfileId?.trim()?.let { resolvedProfileCache[it] }
+                    val fixedName = DisplayNameResolver.resolveDisplayName(
+                        profile = profile,
+                        fallbackName = localExisting.personName,
+                        fallbackContact = localExisting.counterpartyContact
+                    )
+                    if (!DisplayNameResolver.isPlaceholderName(fixedName) && fixedName != localExisting.personName) {
+                        creditOweDao.updateCreditOwe(localExisting.copy(personName = fixedName))
+                    }
+                }
+            }
+
             for (remote in remoteEntries) {
+                val existingLocal = creditOweDao.getCreditOweById(remote.id)
+                if (existingLocal != null && !existingLocal.isSynced) {
+                    continue
+                }
                 val phoneMatches = DisplayNameResolver.contactsMatch(remote.counterpartyContact, phone) ||
                     DisplayNameResolver.contactsMatch(remote.counterpartyContact, normalizedPhone)
                 val emailMatches = cleanEmail.isNotBlank() && DisplayNameResolver.contactsMatch(remote.counterpartyContact, cleanEmail)
@@ -1846,17 +2152,21 @@ class ExpenseRepositoryImpl @Inject constructor(
 
                 val effectiveCounterpartyId = if (shouldClaimCounterparty) authUid else remote.counterpartyId
                 val cpProfile = effectiveCounterpartyId?.let { resolvedProfileCache[it.trim()] }
-                val enrichedPersonName = if (remote.userId == authUid && DisplayNameResolver.isPlaceholderName(remote.personName)) {
-                    DisplayNameResolver.resolveDisplayName(
-                        profile = cpProfile,
-                        fallbackName = remote.personName,
-                        fallbackContact = remote.counterpartyContact
-                    )
+                val enrichedPersonName = if (remote.userId == authUid || DisplayNameResolver.isPlaceholderName(remote.personName)) {
+                    if (DisplayNameResolver.isPlaceholderName(remote.personName)) {
+                        val creatorProfile = resolvedProfileCache[remote.userId.trim()]
+                        DisplayNameResolver.resolveDisplayName(
+                            profile = if (remote.userId == authUid) cpProfile else creatorProfile,
+                            fallbackName = remote.personName,
+                            fallbackContact = remote.counterpartyContact
+                        )
+                    } else remote.personName
                 } else remote.personName
 
                 val entity = remote.copy(
                     counterpartyId = effectiveCounterpartyId,
-                    personName = enrichedPersonName
+                    personName = enrichedPersonName,
+                    isSynced = true
                 )
                 creditOweDao.insertCreditOwe(entity)
 
@@ -1936,6 +2246,7 @@ class ExpenseRepositoryImpl @Inject constructor(
                     client.from("credit_owe").upsert(primaryDto) {
                         onConflict = "id"
                     }
+                    creditOweDao.markCreditOweSynced(entry.id)
                     Log.d("VaultaSync", "Successfully pushed credit_owe ${entry.id} to Supabase (primary schema, attempt=$attempt)")
                     pushed = true
                     break
@@ -1946,6 +2257,7 @@ class ExpenseRepositoryImpl @Inject constructor(
                         client.from("credit_owe").upsert(legacyDto) {
                             onConflict = "id"
                         }
+                        creditOweDao.markCreditOweSynced(entry.id)
                         Log.d("VaultaSync", "Successfully pushed credit_owe ${entry.id} to Supabase (legacy schema)")
                         pushed = true
                         break
@@ -1979,8 +2291,9 @@ class ExpenseRepositoryImpl @Inject constructor(
 
     override suspend fun upsertMoneyRecap(recap: MoneyRecapEntity): Boolean = withContext(Dispatchers.IO) {
         try {
-            moneyRecapDao.upsertMoneyRecap(recap)
-            pushMoneyRecapToCloud(recap)
+            val localRecap = recap.copy(isSynced = false)
+            moneyRecapDao.upsertMoneyRecap(localRecap)
+            pushMoneyRecapToCloud(localRecap)
             true
         } catch (e: Exception) {
             Log.e("VaultaSync", "Error upserting money_recap ${recap.id}: ${e.message}", e)
@@ -2016,21 +2329,23 @@ class ExpenseRepositoryImpl @Inject constructor(
                 (if (authUid != userKey) moneyRecapDao.getMoneyRecapsListForUser(authUid) else emptyList()))
                 .distinctBy { it.id }
 
-            // Pull remote recaps that are missing locally or newer than local
+            // Pull remote recaps that are missing locally or newer than local (respect unsynced outbox)
             for (remote in remoteList) {
                 val localMatch = localList.firstOrNull { it.id == remote.id }
+                if (localMatch != null && !localMatch.isSynced) continue
                 if (localMatch == null || remote.updatedAt >= localMatch.updatedAt) {
                     val entity = remote.toEntity().copy(
-                        userId = if (isValidUuid(remote.userId)) remote.userId else userKey
+                        userId = if (isValidUuid(remote.userId)) remote.userId else userKey,
+                        isSynced = true
                     )
                     moneyRecapDao.upsertMoneyRecap(entity)
                 }
             }
 
-            // Push any local recaps missing from remote or newer than remote
+            // Push any local recaps missing from remote, unsynced, or newer than remote
             for (local in localList) {
                 val remoteMatch = remoteList.firstOrNull { it.id == local.id }
-                if (remoteMatch == null || local.updatedAt > remoteMatch.updatedAt) {
+                if (remoteMatch == null || !local.isSynced || local.updatedAt > remoteMatch.updatedAt) {
                     pushMoneyRecapToCloud(local)
                 }
             }
@@ -2054,6 +2369,7 @@ class ExpenseRepositoryImpl @Inject constructor(
             SupabaseClientProvider.client.from("money_recaps").upsert(dto) {
                 onConflict = "id"
             }
+            moneyRecapDao.markMoneyRecapSynced(recap.id)
             Log.d("VaultaSync", "Successfully pushed money_recap ${recap.id} to Supabase")
         } catch (e: Exception) {
             Log.e("VaultaSync", "Failed pushing money_recap ${recap.id} to Supabase: ${e.message}", e)

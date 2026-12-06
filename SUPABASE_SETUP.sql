@@ -1,5 +1,5 @@
 -- ==============================================================================
--- VAULTA - COMPLETE SUPABASE SETUP & RLS SCHEMA (v1.5.12)
+-- VAULTA - COMPLETE SUPABASE SETUP & RLS SCHEMA (v1.5.14)
 -- Covers: profiles, contact lookup/name resolution RPCs, transactions,
 -- credit_owe, shared_splits, money_recaps, and account deletion cleanup.
 -- Run this idempotent script in Supabase SQL Editor.
@@ -338,9 +338,10 @@ $$;
 REVOKE ALL ON FUNCTION public.lookup_vaulta_contact(TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.lookup_vaulta_contact(TEXT) TO authenticated;
 
--- 7. Supabase Realtime Publication & REPLICA IDENTITY FULL for instant Credit/Owe & Split sync
+-- 7. Supabase Realtime Publication & REPLICA IDENTITY FULL for instant Credit/Owe, Split & Transaction sync
 ALTER TABLE public.credit_owe REPLICA IDENTITY FULL;
 ALTER TABLE public.shared_splits REPLICA IDENTITY FULL;
+ALTER TABLE public.transactions REPLICA IDENTITY FULL;
 
 DO $$
 BEGIN
@@ -357,5 +358,173 @@ BEGIN
         ) THEN
             ALTER PUBLICATION supabase_realtime ADD TABLE public.shared_splits;
         END IF;
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_publication_tables
+            WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'transactions'
+        ) THEN
+            ALTER PUBLICATION supabase_realtime ADD TABLE public.transactions;
+        END IF;
     END IF;
 END $$;
+
+-- 8. Auto-Link Counterparty Triggers (credit_owe, shared_splits & profiles backfill)
+CREATE OR REPLACE FUNCTION public.resolve_vaulta_profile_by_contact(p_contact TEXT)
+RETURNS TABLE(profile_id UUID, resolved_name TEXT)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    clean_q TEXT := TRIM(COALESCE(p_contact, ''));
+    lower_q TEXT := LOWER(TRIM(COALESCE(p_contact, '')));
+    q_digits TEXT := REGEXP_REPLACE(COALESCE(p_contact, ''), '\D', '', 'g');
+    q_last10 TEXT := CASE WHEN LENGTH(REGEXP_REPLACE(COALESCE(p_contact, ''), '\D', '', 'g')) >= 10
+        THEN RIGHT(REGEXP_REPLACE(COALESCE(p_contact, ''), '\D', '', 'g'), 10)
+        ELSE '' END;
+BEGIN
+    IF clean_q = '' THEN
+        RETURN;
+    END IF;
+
+    RETURN QUERY
+    SELECT
+        p.id AS profile_id,
+        COALESCE(
+            NULLIF(NULLIF(TRIM(p.full_name), ''), 'Vaulta User'),
+            NULLIF(NULLIF(TRIM(p.display_name), ''), 'Vaulta User'),
+            NULLIF(NULLIF(TRIM(p.username), ''), 'Vaulta User'),
+            NULLIF(SPLIT_PART(COALESCE(p.email, ''), '@', 1), ''),
+            NULLIF(TRIM(p.phone_number), '')
+        ) AS resolved_name
+    FROM public.profiles p
+    WHERE (
+        clean_q LIKE '%@%' AND LOWER(TRIM(COALESCE(p.email, ''))) = lower_q
+    ) OR (
+        clean_q NOT LIKE '%@%' AND q_digits <> '' AND (
+            REGEXP_REPLACE(COALESCE(p.phone_number, ''), '\D', '', 'g') = q_digits
+            OR (
+                q_last10 <> ''
+                AND LENGTH(REGEXP_REPLACE(COALESCE(p.phone_number, ''), '\D', '', 'g')) >= 10
+                AND RIGHT(REGEXP_REPLACE(COALESCE(p.phone_number, ''), '\D', '', 'g'), 10) = q_last10
+            )
+        )
+    )
+    LIMIT 1;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.auto_link_counterparty()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    matched RECORD;
+    current_name TEXT;
+    new_json JSONB;
+BEGIN
+    IF NEW.counterparty_id IS NULL AND COALESCE(TRIM(NEW.counterparty_contact), '') <> '' THEN
+        SELECT * INTO matched FROM public.resolve_vaulta_profile_by_contact(NEW.counterparty_contact);
+        IF FOUND THEN
+            NEW.counterparty_id := matched.profile_id;
+            IF matched.resolved_name IS NOT NULL AND TRIM(matched.resolved_name) <> '' THEN
+                new_json := to_jsonb(NEW);
+                IF TG_TABLE_NAME = 'credit_owe' THEN
+                    current_name := TRIM(COALESCE(new_json->>'person_name', ''));
+                    IF current_name = '' OR LOWER(current_name) = 'vaulta user' THEN
+                        NEW := jsonb_populate_record(NEW, jsonb_build_object('person_name', matched.resolved_name));
+                    END IF;
+                ELSIF TG_TABLE_NAME = 'shared_splits' THEN
+                    current_name := TRIM(COALESCE(new_json->>'participant_name', ''));
+                    IF current_name = '' OR LOWER(current_name) = 'vaulta user' THEN
+                        NEW := jsonb_populate_record(NEW, jsonb_build_object('participant_name', matched.resolved_name));
+                    END IF;
+                END IF;
+            END IF;
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_credit_owe_auto_link ON public.credit_owe;
+CREATE TRIGGER trg_credit_owe_auto_link
+    BEFORE INSERT OR UPDATE ON public.credit_owe
+    FOR EACH ROW
+    EXECUTE FUNCTION public.auto_link_counterparty();
+
+DROP TRIGGER IF EXISTS trg_shared_splits_auto_link ON public.shared_splits;
+CREATE TRIGGER trg_shared_splits_auto_link
+    BEFORE INSERT OR UPDATE ON public.shared_splits
+    FOR EACH ROW
+    EXECUTE FUNCTION public.auto_link_counterparty();
+
+CREATE OR REPLACE FUNCTION public.backfill_counterparty_on_profile_save()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    new_email TEXT := LOWER(TRIM(COALESCE(NEW.email, '')));
+    new_digits TEXT := REGEXP_REPLACE(COALESCE(NEW.phone_number, ''), '\D', '', 'g');
+    new_last10 TEXT := CASE WHEN LENGTH(REGEXP_REPLACE(COALESCE(NEW.phone_number, ''), '\D', '', 'g')) >= 10
+        THEN RIGHT(REGEXP_REPLACE(COALESCE(NEW.phone_number, ''), '\D', '', 'g'), 10)
+        ELSE '' END;
+    resolved_name TEXT := COALESCE(
+        NULLIF(NULLIF(TRIM(NEW.full_name), ''), 'Vaulta User'),
+        NULLIF(NULLIF(TRIM(NEW.display_name), ''), 'Vaulta User'),
+        NULLIF(NULLIF(TRIM(NEW.username), ''), 'Vaulta User'),
+        NULLIF(SPLIT_PART(COALESCE(NEW.email, ''), '@', 1), ''),
+        NULLIF(TRIM(NEW.phone_number), '')
+    );
+BEGIN
+    IF new_email = '' AND new_digits = '' THEN
+        RETURN NEW;
+    END IF;
+
+    UPDATE public.credit_owe c
+    SET
+        counterparty_id = COALESCE(c.counterparty_id, NEW.id),
+        person_name = CASE
+            WHEN (TRIM(COALESCE(c.person_name, '')) = '' OR LOWER(TRIM(COALESCE(c.person_name, ''))) = 'vaulta user')
+                 AND resolved_name IS NOT NULL
+            THEN resolved_name
+            ELSE c.person_name
+        END
+    WHERE (c.counterparty_id IS NULL OR c.counterparty_id = NEW.id)
+      AND (
+          (new_email <> '' AND LOWER(TRIM(COALESCE(c.counterparty_contact, ''))) = new_email)
+          OR (new_digits <> '' AND REGEXP_REPLACE(COALESCE(c.counterparty_contact, ''), '\D', '', 'g') = new_digits)
+          OR (new_last10 <> '' AND LENGTH(REGEXP_REPLACE(COALESCE(c.counterparty_contact, ''), '\D', '', 'g')) >= 10
+              AND RIGHT(REGEXP_REPLACE(COALESCE(c.counterparty_contact, ''), '\D', '', 'g'), 10) = new_last10)
+      );
+
+    UPDATE public.shared_splits s
+    SET
+        counterparty_id = COALESCE(s.counterparty_id, NEW.id),
+        participant_name = CASE
+            WHEN (TRIM(COALESCE(s.participant_name, '')) = '' OR LOWER(TRIM(COALESCE(s.participant_name, ''))) = 'vaulta user')
+                 AND resolved_name IS NOT NULL
+            THEN resolved_name
+            ELSE s.participant_name
+        END
+    WHERE (s.counterparty_id IS NULL OR s.counterparty_id = NEW.id)
+      AND (
+          (new_email <> '' AND LOWER(TRIM(COALESCE(s.counterparty_contact, ''))) = new_email)
+          OR (new_digits <> '' AND REGEXP_REPLACE(COALESCE(s.counterparty_contact, ''), '\D', '', 'g') = new_digits)
+          OR (new_last10 <> '' AND LENGTH(REGEXP_REPLACE(COALESCE(s.counterparty_contact, ''), '\D', '', 'g')) >= 10
+              AND RIGHT(REGEXP_REPLACE(COALESCE(s.counterparty_contact, ''), '\D', '', 'g'), 10) = new_last10)
+      );
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_profiles_backfill_counterparty ON public.profiles;
+CREATE TRIGGER trg_profiles_backfill_counterparty
+    AFTER INSERT OR UPDATE OF email, phone_number, full_name, display_name, username ON public.profiles
+    FOR EACH ROW
+    EXECUTE FUNCTION public.backfill_counterparty_on_profile_save();

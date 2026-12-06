@@ -54,4 +54,16 @@ interface SharedSplitDao {
 
     @Query("SELECT * FROM shared_splits WHERE id = :id LIMIT 1")
     suspend fun getSharedSplitById(id: String): SharedSplitEntity?
+
+    @Query("SELECT * FROM shared_splits WHERE isSynced = 0")
+    suspend fun getUnsyncedSharedSplits(): List<SharedSplitEntity>
+
+    @Query("UPDATE shared_splits SET isSynced = 1 WHERE id = :id")
+    suspend fun markSharedSplitSynced(id: String)
+
+    @Query("UPDATE shared_splits SET status = :status, isSynced = :isSynced WHERE id = :id")
+    suspend fun updateStatusWithSyncFlag(id: String, status: String, isSynced: Boolean)
+
+    @Query("SELECT * FROM shared_splits WHERE creatorId = :userKey OR counterpartyId = :userKey")
+    suspend fun getAllSharedSplitsForSync(userKey: String): List<SharedSplitEntity>
 }

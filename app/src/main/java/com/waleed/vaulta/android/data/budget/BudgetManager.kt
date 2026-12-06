@@ -29,6 +29,7 @@ class BudgetManager @Inject constructor(
         context.getSharedPreferences("vaulta_budget_prefs", Context.MODE_PRIVATE)
 
     private fun getBudgetKey(): String = "monthly_budget_amount_${sessionManager.getCurrentUserKey()}"
+    private fun getBudgetPendingSyncKey(userKey: String = sessionManager.getCurrentUserKey()): String = "budget_pending_sync_$userKey"
     private fun getAlertLevelKey(): String = "budget_last_alert_level_${sessionManager.getCurrentUserKey()}"
     private fun getAlertMonthKey(): String = "budget_last_alert_month_${sessionManager.getCurrentUserKey()}"
     private fun getNegativeNotifiedKey(): String = "budget_last_negative_balance_notified_${sessionManager.getCurrentUserKey()}"
@@ -81,16 +82,54 @@ class BudgetManager @Inject constructor(
         return _monthlyBudget.value
     }
 
+    fun hasPendingBudgetSync(userKey: String = sessionManager.getCurrentUserKey()): Boolean {
+        return prefs.getBoolean(getBudgetPendingSyncKey(userKey), false)
+    }
+
+    fun applyRemoteMonthlyBudget(amount: Double, userKey: String = sessionManager.getCurrentUserKey()) {
+        val validAmount = amount.coerceAtLeast(0.0)
+        prefs.edit()
+            .putString("monthly_budget_amount_$userKey", validAmount.toString())
+            .putBoolean(getBudgetPendingSyncKey(userKey), false)
+            .apply()
+        if (sessionManager.getCurrentUserKey() == userKey) {
+            _monthlyBudget.value = validAmount
+        }
+    }
+
+    suspend fun syncPendingBudgetToCloud(authUid: String? = null) {
+        val userKey = sessionManager.getCurrentUserKey()
+        if (userKey == "guest" || userKey.isBlank()) return
+        if (!hasPendingBudgetSync(userKey)) return
+        if (!com.waleed.vaulta.android.data.auth.supabase.SupabaseClientProvider.isConfigured()) return
+        try {
+            val client = com.waleed.vaulta.android.data.auth.supabase.SupabaseClientProvider.client
+            val targetId = authUid?.takeIf { it.isNotBlank() }
+                ?: client.auth.currentUserOrNull()?.id
+                ?: userKey
+            val amount = prefs.getString("monthly_budget_amount_$userKey", "0.0")?.toDoubleOrNull() ?: _monthlyBudget.value
+            client.from("profiles").update(
+                mapOf("monthly_budget" to amount)
+            ) {
+                filter {
+                    eq("id", targetId)
+                }
+            }
+            prefs.edit().putBoolean(getBudgetPendingSyncKey(userKey), false).apply()
+        } catch (_: Exception) {}
+    }
+
     fun setMonthlyBudget(amount: Double, currentExpenses: List<ExpenseEntity> = emptyList()) {
         val validAmount = amount.coerceAtLeast(0.0)
+        val userKey = sessionManager.getCurrentUserKey()
         prefs.edit()
             .putString(getBudgetKey(), validAmount.toString())
             .putInt(getAlertLevelKey(), 0) // Reset alert level so new budget is evaluated fresh
             .putString(getAlertMonthKey(), getCurrentMonthKey())
+            .putBoolean(getBudgetPendingSyncKey(userKey), userKey != "guest" && userKey.isNotBlank())
             .apply()
         _monthlyBudget.value = validAmount
 
-        val userKey = sessionManager.getCurrentUserKey()
         val currentSpend = calculateCurrentMonthSpends(currentExpenses)
         if (validAmount <= 0.0 || currentSpend <= validAmount) {
             alertThrottleManager.resetBudgetExceededAlert(userKey)
@@ -113,6 +152,7 @@ class BudgetManager @Inject constructor(
                             eq("id", targetId)
                         }
                     }
+                    prefs.edit().putBoolean(getBudgetPendingSyncKey(userKey), false).apply()
                 } catch (_: Exception) {}
             }
         }

@@ -21,7 +21,7 @@ import javax.inject.Singleton
 
 @Database(
     entities = [ExpenseEntity::class, SharedSplitEntity::class, UserBalanceEntity::class, CreditOweEntity::class, MoneyRecapEntity::class],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 @Singleton
@@ -54,7 +54,8 @@ abstract class ExpenseDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .build()
                 INSTANCE = instance
@@ -204,5 +205,14 @@ val MIGRATION_8_9 = object : Migration(8, 9) {
             )
             """.trimIndent()
         )
+    }
+}
+
+val MIGRATION_9_10 = object : Migration(9, 10) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL("ALTER TABLE expense_table ADD COLUMN isSynced INTEGER NOT NULL DEFAULT 1")
+        database.execSQL("ALTER TABLE credit_owe ADD COLUMN is_synced INTEGER NOT NULL DEFAULT 1")
+        database.execSQL("ALTER TABLE shared_splits ADD COLUMN isSynced INTEGER NOT NULL DEFAULT 1")
+        database.execSQL("ALTER TABLE money_recaps ADD COLUMN isSynced INTEGER NOT NULL DEFAULT 1")
     }
 }

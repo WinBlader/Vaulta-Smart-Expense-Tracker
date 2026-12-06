@@ -13,5 +13,6 @@ data class ExpenseEntity(
     val type: String,
     val userId: String = "guest",
     val note: String? = null,
-    val uuid: String = UUID.randomUUID().toString()
+    val uuid: String = UUID.randomUUID().toString(),
+    val isSynced: Boolean = true
 )

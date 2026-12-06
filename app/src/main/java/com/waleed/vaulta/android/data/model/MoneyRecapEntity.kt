@@ -24,5 +24,6 @@ data class MoneyRecapEntity(
     val splitsCount: Int = 0,
     val settledAmount: Double = 0.0,
     val personaTitle: String,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val isSynced: Boolean = true
 )

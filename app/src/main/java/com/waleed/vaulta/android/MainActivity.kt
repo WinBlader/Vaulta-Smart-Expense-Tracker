@@ -17,7 +17,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.waleed.vaulta.android.data.auth.supabase.SupabaseClientProvider
 import com.waleed.vaulta.android.data.repository.AuthRepository
 import com.waleed.vaulta.android.ui.theme.ExpenseTrackerAndroidTheme
@@ -25,7 +27,9 @@ import dagger.hilt.android.AndroidEntryPoint
 import io.github.jan.supabase.auth.handleDeeplinks
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -60,6 +64,21 @@ class MainActivity : ComponentActivity() {
             expenseRepository.startRealtimeLedgerSync()
             CoroutineScope(Dispatchers.IO).launch {
                 expenseRepository.syncUserTransactions()
+            }
+        }
+
+        // Foreground 8-second polling fallback while resumed for GPay-speed cross-device convergence
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    delay(8_000L)
+                    if (authRepository.isLoggedIn()) {
+                        expenseRepository.startRealtimeLedgerSync()
+                        withContext(Dispatchers.IO) {
+                            expenseRepository.syncLedgerDelta()
+                        }
+                    }
+                }
             }
         }
 

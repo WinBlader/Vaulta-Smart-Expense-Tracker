@@ -21,5 +21,6 @@ data class SharedSplitEntity(
     val direction: String, // "OWED_TO_CREATOR" or "CREATOR_OWES"
     val status: String = "PENDING", // "PENDING" or "SETTLED"
     val timestamp: Long = System.currentTimeMillis(),
-    val notes: String? = null
+    val notes: String? = null,
+    val isSynced: Boolean = true
 )

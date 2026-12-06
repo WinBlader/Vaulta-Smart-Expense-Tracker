@@ -82,4 +82,10 @@ interface ExpenseDao {
 
     @Query("DELETE FROM expense_table WHERE uuid = :uuid")
     suspend fun deleteExpenseByUuid(uuid: String)
+
+    @Query("SELECT * FROM expense_table WHERE isSynced = 0 AND (userId = :userId OR (:fallbackEmail != '' AND (userId = :fallbackEmail OR userId = LOWER(:fallbackEmail))) OR userId = 'guest')")
+    suspend fun getUnsyncedExpenses(userId: String, fallbackEmail: String = ""): List<ExpenseEntity>
+
+    @Query("UPDATE expense_table SET isSynced = 1 WHERE uuid = :uuid")
+    suspend fun markExpenseSynced(uuid: String)
 }

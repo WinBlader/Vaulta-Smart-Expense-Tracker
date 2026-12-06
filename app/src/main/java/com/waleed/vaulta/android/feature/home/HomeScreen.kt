@@ -174,9 +174,12 @@ fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltView
 
     if (showSplitBillDialog) {
         val userKey = userState?.id?.ifBlank { "guest" } ?: "guest"
-        val userName = userState?.name?.trim()?.takeIf { it.isNotBlank() && it != "..." }
+        val userName = userState?.name?.trim()?.takeIf {
+            it.isNotBlank() && it != "..." && !it.equals("Vaulta User", ignoreCase = true)
+        }
             ?: userState?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
-            ?: "Vaulta User"
+            ?: userState?.phoneNumber?.takeIf { it.isNotBlank() }
+            ?: "Member"
         val userContact = userState?.email?.ifBlank { userState?.phoneNumber ?: "" } ?: ""
         SplitBillDialog(
             currentUserId = userKey,

@@ -24,6 +24,8 @@ data class CreditOweEntity(
     @ColumnInfo(name = "created_at")
     val createdAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "settled_at")
-    val settledAt: Long? = null
+    val settledAt: Long? = null,
+    @ColumnInfo(name = "is_synced")
+    val isSynced: Boolean = true
 )
 
