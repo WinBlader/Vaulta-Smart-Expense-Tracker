@@ -35,40 +35,159 @@ data class DeviceContact(
     val name: String,
     val phone: String? = null,
     val email: String? = null
+) {
+    val primaryIdentifier: String
+        get() = phone?.takeIf { it.isNotBlank() } ?: email?.takeIf { it.isNotBlank() } ?: ""
+}
+
+private data class MutableContactAccumulator(
+    val id: String,
+    var displayName: String = "",
+    var primaryPhone: String? = null,
+    var primaryPhoneWeight: Int = -1,
+    var primaryEmail: String? = null,
+    var primaryEmailWeight: Int = -1
 )
 
+private fun cleanPickedPhoneNumber(raw: String?): String? {
+    val trimmed = raw?.trim() ?: return null
+    if (trimmed.isBlank()) return null
+    val hasLeadingPlus = trimmed.startsWith("+")
+    val digits = trimmed.filter { it.isDigit() }
+    if (digits.isBlank()) return null
+    return if (hasLeadingPlus) "+$digits" else digits
+}
+
 suspend fun fetchDeviceContacts(context: Context): List<DeviceContact> = withContext(Dispatchers.IO) {
-    val contactsMap = mutableMapOf<String, DeviceContact>()
+    val byId = linkedMapOf<String, MutableContactAccumulator>()
     try {
-        val cursor = context.contentResolver.query(
-            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+        val resolver = context.contentResolver
+
+        // 1. Base contacts table gives guaranteed DISPLAY_NAME_PRIMARY per CONTACT_ID
+        resolver.query(
+            ContactsContract.Contacts.CONTENT_URI,
             arrayOf(
-                ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
-                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                ContactsContract.CommonDataKinds.Phone.NUMBER
+                ContactsContract.Contacts._ID,
+                ContactsContract.Contacts.DISPLAY_NAME_PRIMARY
             ),
             null,
             null,
-            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} COLLATE NOCASE ASC"
-        )
-        cursor?.use {
-            val idCol = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
-            val nameCol = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
-            val numCol = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
-            while (it.moveToNext()) {
-                val id = if (idCol >= 0) it.getString(idCol) ?: "" else ""
-                val name = if (nameCol >= 0) it.getString(nameCol) ?: "" else ""
-                val rawNum = if (numCol >= 0) it.getString(numCol) ?: "" else ""
-                val cleanNum = rawNum.replace("\\s+".toRegex(), "").replace("-", "")
-                if (name.isNotBlank() && cleanNum.isNotBlank() && !contactsMap.containsKey(name.lowercase())) {
-                    contactsMap[name.lowercase()] = DeviceContact(id = id, name = name, phone = cleanNum)
+            "${ContactsContract.Contacts.DISPLAY_NAME_PRIMARY} COLLATE NOCASE ASC"
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndex(ContactsContract.Contacts._ID)
+            val nameCol = cursor.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
+            while (cursor.moveToNext()) {
+                val id = if (idCol >= 0) cursor.getString(idCol)?.trim().orEmpty() else ""
+                val name = if (nameCol >= 0) cursor.getString(nameCol)?.trim().orEmpty() else ""
+                if (id.isNotBlank()) {
+                    byId[id] = MutableContactAccumulator(id = id, displayName = name)
+                }
+            }
+        }
+
+        // 2. Query phone numbers (preferring IS_SUPER_PRIMARY / IS_PRIMARY, stripping spaces & dashes)
+        resolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(
+                ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY,
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY,
+                ContactsContract.CommonDataKinds.Phone.IS_PRIMARY
+            ),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
+            val nameCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY)
+            val numCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            val superCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY)
+            val primCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.IS_PRIMARY)
+            while (cursor.moveToNext()) {
+                val id = if (idCol >= 0) cursor.getString(idCol)?.trim().orEmpty() else ""
+                if (id.isBlank()) continue
+                val name = if (nameCol >= 0) cursor.getString(nameCol)?.trim().orEmpty() else ""
+                val cleanNum = cleanPickedPhoneNumber(if (numCol >= 0) cursor.getString(numCol) else null) ?: continue
+                val isSuper = if (superCol >= 0) cursor.getInt(superCol) else 0
+                val isPrim = if (primCol >= 0) cursor.getInt(primCol) else 0
+                val weight = when {
+                    isSuper > 0 -> 2
+                    isPrim > 0 -> 1
+                    else -> 0
+                }
+                val acc = byId.getOrPut(id) { MutableContactAccumulator(id = id, displayName = name) }
+                if (acc.displayName.isBlank() && name.isNotBlank()) {
+                    acc.displayName = name
+                }
+                if (weight > acc.primaryPhoneWeight) {
+                    acc.primaryPhone = cleanNum
+                    acc.primaryPhoneWeight = weight
+                }
+            }
+        }
+
+        // 3. Query emails as fallback / secondary identifier for each CONTACT_ID
+        resolver.query(
+            ContactsContract.CommonDataKinds.Email.CONTENT_URI,
+            arrayOf(
+                ContactsContract.CommonDataKinds.Email.CONTACT_ID,
+                ContactsContract.CommonDataKinds.Email.DISPLAY_NAME_PRIMARY,
+                ContactsContract.CommonDataKinds.Email.ADDRESS,
+                ContactsContract.CommonDataKinds.Email.IS_SUPER_PRIMARY,
+                ContactsContract.CommonDataKinds.Email.IS_PRIMARY
+            ),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.CONTACT_ID)
+            val nameCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.DISPLAY_NAME_PRIMARY)
+            val emailCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.ADDRESS)
+            val superCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.IS_SUPER_PRIMARY)
+            val primCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.IS_PRIMARY)
+            while (cursor.moveToNext()) {
+                val id = if (idCol >= 0) cursor.getString(idCol)?.trim().orEmpty() else ""
+                if (id.isBlank()) continue
+                val name = if (nameCol >= 0) cursor.getString(nameCol)?.trim().orEmpty() else ""
+                val cleanEmail = if (emailCol >= 0) cursor.getString(emailCol)?.trim()?.lowercase().orEmpty() else ""
+                if (cleanEmail.isBlank()) continue
+                val isSuper = if (superCol >= 0) cursor.getInt(superCol) else 0
+                val isPrim = if (primCol >= 0) cursor.getInt(primCol) else 0
+                val weight = when {
+                    isSuper > 0 -> 2
+                    isPrim > 0 -> 1
+                    else -> 0
+                }
+                val acc = byId.getOrPut(id) { MutableContactAccumulator(id = id, displayName = name) }
+                if (acc.displayName.isBlank() && name.isNotBlank()) {
+                    acc.displayName = name
+                }
+                if (weight > acc.primaryEmailWeight) {
+                    acc.primaryEmail = cleanEmail
+                    acc.primaryEmailWeight = weight
                 }
             }
         }
     } catch (e: Exception) {
         Log.e("ContactPicker", "Error querying contacts: ${e.message}")
     }
-    contactsMap.values.sortedBy { it.name.lowercase() }
+
+    byId.values
+        .mapNotNull { acc ->
+            val hasIdentifier = !acc.primaryPhone.isNullOrBlank() || !acc.primaryEmail.isNullOrBlank()
+            if (!hasIdentifier && acc.displayName.isBlank()) return@mapNotNull null
+            val resolvedName = acc.displayName.ifBlank {
+                acc.primaryPhone ?: acc.primaryEmail?.substringBefore("@") ?: "Contact"
+            }
+            DeviceContact(
+                id = acc.id,
+                name = resolvedName,
+                phone = acc.primaryPhone,
+                email = acc.primaryEmail
+            )
+        }
+        .sortedBy { it.name.lowercase() }
 }
 
 @Composable
@@ -92,7 +211,9 @@ fun ContactPickerBottomSheet(
         } else {
             val q = searchQuery.trim().lowercase()
             contacts.filter {
-                it.name.lowercase().contains(q) || (it.phone?.contains(q) == true)
+                it.name.lowercase().contains(q) ||
+                    (it.phone?.lowercase()?.contains(q) == true) ||
+                    (it.email?.lowercase()?.contains(q) == true)
             }
         }
     }
@@ -203,13 +324,15 @@ fun ContactPickerBottomSheet(
                                 .weight(1f),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            items(filteredContacts, key = { it.id + it.name }) { contact ->
+                            items(filteredContacts, key = { it.id }) { contact ->
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
                                         .clickable {
-                                            onContactSelected(contact.name, contact.phone ?: "")
+                                            val chosenIdentifier = contact.primaryIdentifier
+                                            val chosenName = contact.name.ifBlank { chosenIdentifier }
+                                            onContactSelected(chosenName, chosenIdentifier)
                                             onDismiss()
                                         },
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
@@ -242,9 +365,10 @@ fun ContactPickerBottomSheet(
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
-                                            if (!contact.phone.isNullOrBlank()) {
+                                            val subtitle = contact.primaryIdentifier
+                                            if (subtitle.isNotBlank()) {
                                                 Text(
-                                                    text = contact.phone,
+                                                    text = subtitle,
                                                     fontSize = 12.sp,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )

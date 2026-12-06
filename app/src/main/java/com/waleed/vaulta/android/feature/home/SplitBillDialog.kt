@@ -49,7 +49,9 @@ data class SplitParticipant(
     val counterpartyId: String? = null,
     val lookupResult: com.waleed.vaulta.android.data.model.ContactLookupResult? = null,
     val isLookingUp: Boolean = false,
-    val linkedUserMaskedContact: String? = null
+    val linkedUserMaskedContact: String? = null,
+    val pickedFromContacts: Boolean = false,
+    val nameEditedManually: Boolean = false
 )
 
 @Composable
@@ -99,10 +101,15 @@ fun SplitBillDialog(
             onContactSelected = { cName, cContact ->
                 participants = participants.toMutableList().also { list ->
                     if (activeContactPickerIndex < list.size) {
+                        val fallbackName = cName.trim().ifBlank { cContact.trim() }
                         list[activeContactPickerIndex] = list[activeContactPickerIndex].copy(
-                            name = cName,
-                            contact = cContact,
-                            linkedUserMaskedContact = null
+                            name = fallbackName,
+                            contact = cContact.trim(),
+                            counterpartyId = null,
+                            lookupResult = null,
+                            linkedUserMaskedContact = null,
+                            pickedFromContacts = true,
+                            nameEditedManually = false
                         )
                     }
                 }
@@ -129,7 +136,7 @@ fun SplitBillDialog(
     val isValid = title.isNotBlank() &&
             totalAmount > 0 &&
             participants.isNotEmpty() &&
-            participants.all { it.name.isNotBlank() } &&
+            participants.all { it.name.isNotBlank() || it.contact.isNotBlank() } &&
             isCustomBalanced
 
     Dialog(
@@ -382,7 +389,7 @@ fun SplitBillDialog(
                                     value = participant.name,
                                     onValueChange = { newName ->
                                         participants = participants.toMutableList().also {
-                                            it[index] = it[index].copy(name = newName)
+                                            it[index] = it[index].copy(name = newName, nameEditedManually = true)
                                         }
                                     },
                                     label = { Text("Name (Required)") },
@@ -427,30 +434,42 @@ fun SplitBillDialog(
 
                                 LaunchedEffect(participant.contact) {
                                     val trimmed = participant.contact.trim()
+                                    val isInstantPick = participant.pickedFromContacts
                                     if (trimmed.length < 3 || trimmed.contains("*") || onLookupContact == null) {
                                         if (!trimmed.contains("*")) {
-                                            if (participant.lookupResult != null || participant.counterpartyId != null || participant.isLookingUp) {
+                                            if (participant.lookupResult != null || participant.counterpartyId != null || participant.isLookingUp || participant.pickedFromContacts) {
                                                 participants = participants.toMutableList().also {
                                                     if (index < it.size) {
-                                                        it[index] = it[index].copy(lookupResult = null, counterpartyId = null, isLookingUp = false)
+                                                        it[index] = it[index].copy(
+                                                            lookupResult = null,
+                                                            counterpartyId = null,
+                                                            isLookingUp = false,
+                                                            pickedFromContacts = false
+                                                        )
                                                     }
                                                 }
                                             }
                                         }
                                         return@LaunchedEffect
                                     }
-                                    kotlinx.coroutines.delay(400)
+                                    if (!isInstantPick) {
+                                        kotlinx.coroutines.delay(350)
+                                    }
                                     participants = participants.toMutableList().also {
                                         if (index < it.size) {
-                                            it[index] = it[index].copy(isLookingUp = true)
+                                            it[index] = it[index].copy(isLookingUp = true, pickedFromContacts = false)
                                         }
                                     }
                                     val result = onLookupContact(trimmed)
                                     participants = participants.toMutableList().also { list ->
                                         if (index < list.size) {
                                             val current = list[index]
-                                            val newName = if (current.name.isBlank() && result.found && !result.displayName.isNullOrBlank()) {
-                                                result.displayName
+                                            val realVaultaName = result.displayName?.trim()
+                                                ?.takeIf { !com.waleed.vaulta.android.utils.DisplayNameResolver.isPlaceholderName(it) }
+                                            val newName = if (result.found && realVaultaName != null &&
+                                                (isInstantPick || current.name.isBlank() || !current.nameEditedManually)
+                                            ) {
+                                                realVaultaName
                                             } else {
                                                 current.name
                                             }
@@ -458,7 +477,8 @@ fun SplitBillDialog(
                                                 name = newName,
                                                 counterpartyId = if (result.found) result.userId else null,
                                                 lookupResult = result,
-                                                isLookingUp = false
+                                                isLookingUp = false,
+                                                pickedFromContacts = false
                                             )
                                         }
                                     }
@@ -485,7 +505,7 @@ fun SplitBillDialog(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp)
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Checking Vaulta user...", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("Checking Vaulta profile...", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 } else if (participant.lookupResult != null && participant.contact.isNotBlank() && !participant.contact.contains("*")) {
                                     Spacer(modifier = Modifier.height(4.dp))
@@ -676,6 +696,10 @@ fun SplitBillDialog(
                                     p.customAmount.toDoubleOrNull() ?: 0.0
                                 }
 
+                                    val resolvedParticipantName = com.waleed.vaulta.android.utils.DisplayNameResolver.resolveDisplayName(
+                                        fallbackName = p.name,
+                                        fallbackContact = p.contact
+                                    )
                                     SharedSplitEntity(
                                         id = UUID.randomUUID().toString(),
                                         groupId = groupId,
@@ -687,7 +711,7 @@ fun SplitBillDialog(
                                         creatorContact = com.waleed.vaulta.android.utils.DisplayNameResolver.normalizeContact(currentUserContact)
                                             ?: currentUserContact.ifBlank { null },
                                         counterpartyId = p.counterpartyId,
-                                        counterpartyName = p.name.trim(),
+                                        counterpartyName = resolvedParticipantName,
                                         counterpartyContact = if (p.contact.contains("*")) null else {
                                             com.waleed.vaulta.android.utils.DisplayNameResolver.normalizeContact(p.contact)
                                                 ?: p.contact.trim().ifBlank { null }

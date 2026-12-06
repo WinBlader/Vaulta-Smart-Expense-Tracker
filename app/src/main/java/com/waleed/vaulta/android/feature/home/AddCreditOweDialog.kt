@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +32,7 @@ import androidx.core.content.ContextCompat
 import com.waleed.vaulta.android.R
 import com.waleed.vaulta.android.data.CurrencyManager
 import com.waleed.vaulta.android.data.model.CreditOweEntity
+import com.waleed.vaulta.android.utils.DisplayNameResolver
 import com.waleed.vaulta.android.utils.Utils
 import com.waleed.vaulta.android.widget.ContactPickerBottomSheet
 import java.util.Calendar
@@ -51,14 +53,20 @@ fun AddCreditOweDialog(
     var isSomeoneOwesYou by remember {
         mutableStateOf(initialEntity?.type?.equals("CREDIT", true) ?: true)
     }
-    var personName by remember { mutableStateOf(initialEntity?.personName ?: "") }
-    var personContact by remember { mutableStateOf(initialEntity?.counterpartyContact ?: "") }
-    var amount by remember {
+    var personName by rememberSaveable(initialEntity?.id) {
+        mutableStateOf(initialEntity?.personName ?: "")
+    }
+    var personContact by rememberSaveable(initialEntity?.id) {
+        mutableStateOf(initialEntity?.counterpartyContact ?: "")
+    }
+    var amount by rememberSaveable(initialEntity?.id) {
         mutableStateOf(initialEntity?.amount?.let { if (it > 0) it.toString() else "" } ?: "")
     }
     var date by remember { mutableStateOf(initialEntity?.createdAt ?: System.currentTimeMillis()) }
-    var note by remember { mutableStateOf(initialEntity?.note ?: "") }
-    var counterpartyId by remember { mutableStateOf<String?>(initialEntity?.counterpartyId) }
+    var note by rememberSaveable(initialEntity?.id) { mutableStateOf(initialEntity?.note ?: "") }
+    var counterpartyId by rememberSaveable(initialEntity?.id) { mutableStateOf<String?>(initialEntity?.counterpartyId) }
+    var pickedFromContactBook by rememberSaveable(initialEntity?.id) { mutableStateOf(false) }
+    var isNameEditedManually by rememberSaveable(initialEntity?.id) { mutableStateOf(initialEntity != null) }
     var linkedUserMaskedContact by remember { mutableStateOf<String?>(null) }
     var lookupResult by remember { mutableStateOf<com.waleed.vaulta.android.data.model.ContactLookupResult?>(null) }
     var isLookingUp by remember { mutableStateOf(false) }
@@ -82,8 +90,13 @@ fun AddCreditOweDialog(
         ContactPickerBottomSheet(
             onDismiss = { showContactPicker = false },
             onContactSelected = { cName, cContact ->
-                personName = cName
-                personContact = cContact
+                val resolvedFallbackName = cName.trim().ifBlank { cContact.trim() }
+                personName = resolvedFallbackName
+                personContact = cContact.trim()
+                pickedFromContactBook = true
+                isNameEditedManually = false
+                counterpartyId = null
+                lookupResult = null
                 linkedUserMaskedContact = null
             }
         )
@@ -91,6 +104,8 @@ fun AddCreditOweDialog(
 
     LaunchedEffect(personContact) {
         val trimmed = personContact.trim()
+        val isInstantPick = pickedFromContactBook
+        pickedFromContactBook = false
         if (trimmed.length < 3 || trimmed.contains("*") || onLookupContact == null) {
             if (!trimmed.contains("*")) {
                 counterpartyId = null
@@ -99,15 +114,18 @@ fun AddCreditOweDialog(
             isLookingUp = false
             return@LaunchedEffect
         }
-        kotlinx.coroutines.delay(400)
+        if (!isInstantPick) {
+            kotlinx.coroutines.delay(350)
+        }
         isLookingUp = true
         val res = onLookupContact(trimmed)
         isLookingUp = false
         lookupResult = res
-        if (res.found) {
+        if (res.found && !res.userId.isNullOrBlank()) {
             counterpartyId = res.userId
-            if (personName.isBlank() && !res.displayName.isNullOrBlank()) {
-                personName = res.displayName
+            val vaultaProfileName = res.displayName?.trim()?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+            if (vaultaProfileName != null && (isInstantPick || personName.isBlank() || !isNameEditedManually)) {
+                personName = vaultaProfileName
             }
         } else {
             counterpartyId = null
@@ -233,7 +251,10 @@ fun AddCreditOweDialog(
                 // Person Name Field
                 OutlinedTextField(
                     value = personName,
-                    onValueChange = { personName = it },
+                    onValueChange = {
+                        personName = it
+                        isNameEditedManually = true
+                    },
                     label = { Text("Person Name") },
                     placeholder = { Text("e.g. John Doe, Alex") },
                     singleLine = true,
@@ -294,7 +315,7 @@ fun AddCreditOweDialog(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Checking Vaulta user...", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Checking Vaulta profile...", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else if (lookupResult != null && personContact.isNotBlank() && !personContact.contains("*")) {
                     Spacer(modifier = Modifier.height(4.dp))
@@ -495,14 +516,18 @@ fun AddCreditOweDialog(
                             if (isSubmitting) return@Button
                             isSubmitting = true
                             val parsedAmount = amount.toDoubleOrNull() ?: 0.0
-                            if (parsedAmount <= 0 || personName.isBlank()) {
+                            if (parsedAmount <= 0 || (personName.isBlank() && personContact.isBlank())) {
                                 isSubmitting = false
                                 return@Button
                             }
+                            val resolvedPersonName = DisplayNameResolver.resolveDisplayName(
+                                fallbackName = personName,
+                                fallbackContact = personContact
+                            )
                             val typeStr = if (isSomeoneOwesYou) "CREDIT" else "OWE"
                             try {
                                 onSave(
-                                    personName.trim(),
+                                    resolvedPersonName,
                                     parsedAmount,
                                     typeStr,
                                     note.trim().ifBlank { null },
@@ -513,7 +538,7 @@ fun AddCreditOweDialog(
                                 isSubmitting = false
                             }
                         },
-                        enabled = !isSubmitting && personName.isNotBlank() && (amount.toDoubleOrNull() ?: 0.0) > 0,
+                        enabled = !isSubmitting && (personName.isNotBlank() || personContact.isNotBlank()) && (amount.toDoubleOrNull() ?: 0.0) > 0,
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp),

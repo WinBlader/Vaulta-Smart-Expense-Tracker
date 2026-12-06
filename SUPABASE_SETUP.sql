@@ -337,3 +337,25 @@ $$;
 
 REVOKE ALL ON FUNCTION public.lookup_vaulta_contact(TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.lookup_vaulta_contact(TEXT) TO authenticated;
+
+-- 7. Supabase Realtime Publication & REPLICA IDENTITY FULL for instant Credit/Owe & Split sync
+ALTER TABLE public.credit_owe REPLICA IDENTITY FULL;
+ALTER TABLE public.shared_splits REPLICA IDENTITY FULL;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_publication_tables
+            WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'credit_owe'
+        ) THEN
+            ALTER PUBLICATION supabase_realtime ADD TABLE public.credit_owe;
+        END IF;
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_publication_tables
+            WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'shared_splits'
+        ) THEN
+            ALTER PUBLICATION supabase_realtime ADD TABLE public.shared_splits;
+        END IF;
+    END IF;
+END $$;

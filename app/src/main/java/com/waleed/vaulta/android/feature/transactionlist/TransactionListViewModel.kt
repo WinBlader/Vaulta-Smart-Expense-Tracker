@@ -363,8 +363,9 @@ class TransactionListViewModel @Inject constructor(
     }
 
     fun syncData() {
+        expenseRepository.startRealtimeLedgerSync()
         viewModelScope.launch {
-            expenseRepository.syncUserTransactions()
+            expenseRepository.syncLedgerDelta()
         }
     }
 

@@ -54,9 +54,10 @@ class MainActivity : ComponentActivity() {
             SupabaseClientProvider.client.handleDeeplinks(intent)
         } catch (_: Exception) {}
 
-        // Trigger cloud sync and reinstall restoration on app launch if authenticated
+        // Trigger cloud sync, reinstall restoration, and Realtime subscription on launch if authenticated
         if (authRepository.isLoggedIn()) {
             lastResumeSyncAt = System.currentTimeMillis()
+            expenseRepository.startRealtimeLedgerSync()
             CoroutineScope(Dispatchers.IO).launch {
                 expenseRepository.syncUserTransactions()
             }
@@ -97,10 +98,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         val now = System.currentTimeMillis()
-        if (authRepository.isLoggedIn() && (now - lastResumeSyncAt) > 5_000L) {
+        if (authRepository.isLoggedIn() && (now - lastResumeSyncAt) > 1_500L) {
             lastResumeSyncAt = now
+            expenseRepository.startRealtimeLedgerSync()
             CoroutineScope(Dispatchers.IO).launch {
-                expenseRepository.syncUserTransactions()
+                expenseRepository.syncLedgerDelta()
             }
         }
     }

@@ -35,11 +35,22 @@ import com.waleed.vaulta.android.utils.Utils
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.realtime.PostgresAction
+import io.github.jan.supabase.realtime.RealtimeChannel
+import io.github.jan.supabase.realtime.channel
+import io.github.jan.supabase.realtime.postgresChangeFlow
+import io.github.jan.supabase.realtime.realtime
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -92,6 +103,11 @@ interface ExpenseRepository {
     fun getAllMoneyRecaps(): Flow<List<MoneyRecapEntity>>
     suspend fun upsertMoneyRecap(recap: MoneyRecapEntity): Boolean
     suspend fun syncMoneyRecaps()
+
+    // Instant Realtime & Foreground Delta Sync
+    suspend fun syncLedgerDelta() {}
+    fun startRealtimeLedgerSync() {}
+    fun stopRealtimeLedgerSync() {}
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -111,6 +127,17 @@ class ExpenseRepositoryImpl @Inject constructor(
     private val creatorNameCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val resolvedProfileCache = java.util.concurrent.ConcurrentHashMap<String, ProfileDto>()
     private val repoWriteMutex = Mutex()
+    private val ledgerDeltaMutex = Mutex()
+    private val realtimeLifecycleMutex = Mutex()
+    private val realtimeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var realtimeJob: Job? = null
+    @Volatile
+    private var deltaDebounceJob: Job? = null
+    @Volatile
+    private var activeRealtimeChannel: RealtimeChannel? = null
+    @Volatile
+    private var activeRealtimeUserId: String? = null
     private val recentInsertTimestamps = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val insertDedupWindowMs = 1500L
 
@@ -870,9 +897,119 @@ class ExpenseRepositoryImpl @Inject constructor(
 
                 // 4f. Reinstall Hydration & Sync: Monthly & Yearly Money Recaps
                 syncMoneyRecapsInternal(effectiveUserId, authUid)
+
+                // 4g. Ensure live Supabase Realtime subscription is active
+                startRealtimeLedgerSync()
             } catch (e: Exception) {
                 Log.e("VaultaCloudSync", "Failed during Supabase pull/push sync: ${e.message}", e)
                 context?.let { CloudSyncWorker.enqueue(it) }
+            }
+        }
+    }
+
+    override suspend fun syncLedgerDelta(): Unit = withContext(Dispatchers.IO) {
+        if (!SupabaseClientProvider.isConfigured()) return@withContext
+        val userKey = sessionManager.getCurrentUserKey()
+        if (userKey.isBlank() || userKey == "guest") return@withContext
+        val authUid = ensureAuthenticatedSession() ?: return@withContext
+
+        ledgerDeltaMutex.withLock {
+            try {
+                val user = sessionManager.currentUser.value
+                val email = user?.email ?: ""
+                val phone = user?.phoneNumber ?: ""
+                coroutineScope {
+                    launch { syncSharedSplitsInternal(userKey, authUid, email, phone) }
+                    launch { syncCreditOweInternal(userKey, authUid, email, phone) }
+                }
+                recomputeAndPersistBalance(userKey)
+            } catch (e: Exception) {
+                Log.w("VaultaRealtime", "Notice during syncLedgerDelta: ${e.message}")
+            }
+        }
+    }
+
+    private fun triggerDebouncedDeltaSync() {
+        deltaDebounceJob?.cancel()
+        deltaDebounceJob = realtimeScope.launch {
+            delay(200L)
+            syncLedgerDelta()
+        }
+    }
+
+    override fun startRealtimeLedgerSync() {
+        if (!SupabaseClientProvider.isConfigured()) return
+        val userKey = sessionManager.getCurrentUserKey()
+        if (userKey.isBlank() || userKey == "guest") return
+
+        realtimeScope.launch {
+            realtimeLifecycleMutex.withLock {
+                val authUid = ensureAuthenticatedSession() ?: return@withLock
+                if (activeRealtimeUserId == authUid && realtimeJob?.isActive == true) {
+                    return@withLock
+                }
+
+                cleanupRealtimeChannelLocked()
+                activeRealtimeUserId = authUid
+
+                realtimeJob = realtimeScope.launch {
+                    try {
+                        val client = SupabaseClientProvider.client
+                        val channel = client.realtime.channel("vaulta-ledger-$authUid")
+                        activeRealtimeChannel = channel
+
+                        val creditOweChanges = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+                            table = "credit_owe"
+                        }
+                        val sharedSplitChanges = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+                            table = "shared_splits"
+                        }
+
+                        launch {
+                            creditOweChanges.collect {
+                                Log.d("VaultaRealtime", "Realtime change detected on public.credit_owe")
+                                triggerDebouncedDeltaSync()
+                            }
+                        }
+                        launch {
+                            sharedSplitChanges.collect {
+                                Log.d("VaultaRealtime", "Realtime change detected on public.shared_splits")
+                                triggerDebouncedDeltaSync()
+                            }
+                        }
+
+                        channel.subscribe(blockUntilSubscribed = true)
+                        Log.d("VaultaRealtime", "Subscribed to Supabase Realtime for credit_owe & shared_splits (uid=$authUid)")
+                    } catch (e: Exception) {
+                        Log.w("VaultaRealtime", "Notice subscribing to Supabase Realtime: ${e.message}")
+                        activeRealtimeUserId = null
+                    }
+                }
+            }
+        }
+    }
+
+    override fun stopRealtimeLedgerSync() {
+        realtimeScope.launch {
+            realtimeLifecycleMutex.withLock {
+                cleanupRealtimeChannelLocked()
+            }
+        }
+    }
+
+    private suspend fun cleanupRealtimeChannelLocked() {
+        deltaDebounceJob?.cancel()
+        deltaDebounceJob = null
+        realtimeJob?.cancel()
+        realtimeJob = null
+        val channelToRemove = activeRealtimeChannel
+        activeRealtimeChannel = null
+        activeRealtimeUserId = null
+        if (channelToRemove != null) {
+            try {
+                SupabaseClientProvider.client.realtime.removeChannel(channelToRemove)
+            } catch (e: Exception) {
+                Log.w("VaultaRealtime", "Notice removing Realtime channel: ${e.message}")
             }
         }
     }
@@ -945,6 +1082,7 @@ class ExpenseRepositoryImpl @Inject constructor(
 
     override suspend fun clearCurrentUserData(): Unit = withContext(Dispatchers.IO) {
         try {
+            stopRealtimeLedgerSync()
             val userKey = sessionManager.getCurrentUserKey()
             dao.deleteExpensesForUser(userKey)
             sharedSplitDao.deleteSharedSplitsForUser(userKey)
@@ -1442,29 +1580,43 @@ class ExpenseRepositoryImpl @Inject constructor(
             )
 
             val client = SupabaseClientProvider.client
-            try {
-                val primaryDto = preparedSplit.toDto(resolvedCreatorId = resolvedCreatorId)
-                client.from("shared_splits").upsert(primaryDto) {
-                    onConflict = "id"
-                }
-                Log.d("VaultaSync", "Successfully pushed shared_split ${split.id} to Supabase (primary schema)")
-            } catch (primaryErr: Exception) {
-                if (isSchemaColumnMismatchError(primaryErr)) {
-                    Log.w("VaultaSync", "Primary shared_splits upsert schema mismatch (${primaryErr.message}), retrying legacy schema")
-                    val legacyDto = preparedSplit.toLegacyDto(
-                        resolvedCreatorId = resolvedCreatorId,
-                        resolvedCreatorName = resolvedCreatorName
-                    )
-                    client.from("shared_splits").upsert(legacyDto) {
+            val primaryDto = preparedSplit.toDto(resolvedCreatorId = resolvedCreatorId)
+            var pushed = false
+            for (attempt in 1..2) {
+                try {
+                    client.from("shared_splits").upsert(primaryDto) {
                         onConflict = "id"
                     }
-                    Log.d("VaultaSync", "Successfully pushed shared_split ${split.id} to Supabase (legacy schema)")
-                } else {
-                    Log.e("VaultaSync", "Failed pushing shared_split ${split.id} to Supabase: ${primaryErr.message}", primaryErr)
+                    Log.d("VaultaSync", "Successfully pushed shared_split ${split.id} to Supabase (primary schema, attempt=$attempt)")
+                    pushed = true
+                    break
+                } catch (primaryErr: Exception) {
+                    if (isSchemaColumnMismatchError(primaryErr)) {
+                        Log.w("VaultaSync", "Primary shared_splits upsert schema mismatch (${primaryErr.message}), retrying legacy schema")
+                        val legacyDto = preparedSplit.toLegacyDto(
+                            resolvedCreatorId = resolvedCreatorId,
+                            resolvedCreatorName = resolvedCreatorName
+                        )
+                        client.from("shared_splits").upsert(legacyDto) {
+                            onConflict = "id"
+                        }
+                        Log.d("VaultaSync", "Successfully pushed shared_split ${split.id} to Supabase (legacy schema)")
+                        pushed = true
+                        break
+                    } else if (attempt == 1) {
+                        Log.w("VaultaSync", "Transient error pushing shared_split ${split.id}, retrying immediately: ${primaryErr.message}")
+                        delay(500L)
+                    } else {
+                        Log.e("VaultaSync", "Failed pushing shared_split ${split.id} to Supabase: ${primaryErr.message}", primaryErr)
+                    }
                 }
+            }
+            if (!pushed) {
+                context?.let { CloudSyncWorker.enqueue(it) }
             }
         } catch (e: Exception) {
             Log.e("VaultaSync", "Error in pushSharedSplitToCloud ${split.id}: ${e.message}", e)
+            context?.let { CloudSyncWorker.enqueue(it) }
         }
     }
 
@@ -1777,26 +1929,40 @@ class ExpenseRepositoryImpl @Inject constructor(
             )
 
             val client = SupabaseClientProvider.client
-            try {
-                val primaryDto = preparedEntry.toDto(resolvedUserId = resolvedUserId)
-                client.from("credit_owe").upsert(primaryDto) {
-                    onConflict = "id"
-                }
-                Log.d("VaultaSync", "Successfully pushed credit_owe ${entry.id} to Supabase (primary schema)")
-            } catch (primaryErr: Exception) {
-                if (isSchemaColumnMismatchError(primaryErr)) {
-                    Log.w("VaultaSync", "Primary credit_owe upsert schema mismatch (${primaryErr.message}), retrying legacy schema")
-                    val legacyDto = preparedEntry.toLegacyDto(resolvedUserId = resolvedUserId)
-                    client.from("credit_owe").upsert(legacyDto) {
+            val primaryDto = preparedEntry.toDto(resolvedUserId = resolvedUserId)
+            var pushed = false
+            for (attempt in 1..2) {
+                try {
+                    client.from("credit_owe").upsert(primaryDto) {
                         onConflict = "id"
                     }
-                    Log.d("VaultaSync", "Successfully pushed credit_owe ${entry.id} to Supabase (legacy schema)")
-                } else {
-                    Log.e("VaultaSync", "Failed pushing credit_owe ${entry.id} to Supabase: ${primaryErr.message}", primaryErr)
+                    Log.d("VaultaSync", "Successfully pushed credit_owe ${entry.id} to Supabase (primary schema, attempt=$attempt)")
+                    pushed = true
+                    break
+                } catch (primaryErr: Exception) {
+                    if (isSchemaColumnMismatchError(primaryErr)) {
+                        Log.w("VaultaSync", "Primary credit_owe upsert schema mismatch (${primaryErr.message}), retrying legacy schema")
+                        val legacyDto = preparedEntry.toLegacyDto(resolvedUserId = resolvedUserId)
+                        client.from("credit_owe").upsert(legacyDto) {
+                            onConflict = "id"
+                        }
+                        Log.d("VaultaSync", "Successfully pushed credit_owe ${entry.id} to Supabase (legacy schema)")
+                        pushed = true
+                        break
+                    } else if (attempt == 1) {
+                        Log.w("VaultaSync", "Transient error pushing credit_owe ${entry.id}, retrying immediately: ${primaryErr.message}")
+                        delay(500L)
+                    } else {
+                        Log.e("VaultaSync", "Failed pushing credit_owe ${entry.id} to Supabase: ${primaryErr.message}", primaryErr)
+                    }
                 }
+            }
+            if (!pushed) {
+                context?.let { CloudSyncWorker.enqueue(it) }
             }
         } catch (e: Exception) {
             Log.e("VaultaSync", "Error in pushCreditOweToCloud ${entry.id}: ${e.message}", e)
+            context?.let { CloudSyncWorker.enqueue(it) }
         }
     }
 
