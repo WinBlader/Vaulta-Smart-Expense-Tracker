@@ -153,7 +153,9 @@ class BudgetManager @Inject constructor(
                         }
                     }
                     prefs.edit().putBoolean(getBudgetPendingSyncKey(userKey), false).apply()
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                    com.waleed.vaulta.android.data.sync.CloudSyncWorker.enqueue(context)
+                }
             }
         }
     }

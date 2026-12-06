@@ -320,7 +320,9 @@ fun AddCreditOweDialog(
                 } else if (lookupResult != null && personContact.isNotBlank() && !personContact.contains("*")) {
                     Spacer(modifier = Modifier.height(4.dp))
                     if (lookupResult!!.found) {
-                        val nameToShow = lookupResult!!.displayName ?: "Vaulta user"
+                        val nameToShow = lookupResult!!.displayName?.takeIf {
+                            it.isNotBlank() && !it.equals("Vaulta User", ignoreCase = true)
+                        } ?: "Linked Member"
                         Text(
                             text = "✓ Registered on Vaulta ($nameToShow)",
                             fontSize = 11.5.sp,

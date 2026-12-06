@@ -684,7 +684,11 @@ fun ProfileScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     ExpenseTextView(
-                        text = user?.name ?: "Vaulta User",
+                        text = user?.name?.trim()?.takeIf {
+                            it.isNotBlank() && !it.equals("Vaulta User", ignoreCase = true) && it != "..."
+                        } ?: user?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                            ?: user?.phoneNumber?.takeIf { it.isNotBlank() }
+                            ?: "Member",
                         style = Typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,

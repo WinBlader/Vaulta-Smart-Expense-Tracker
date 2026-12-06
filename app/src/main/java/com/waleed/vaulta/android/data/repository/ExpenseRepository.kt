@@ -27,6 +27,8 @@ import com.waleed.vaulta.android.data.model.toLegacyDto
 import com.waleed.vaulta.android.data.model.toSharedSplitEntity
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import com.waleed.vaulta.android.data.session.UserSessionManager
 import com.waleed.vaulta.android.data.sync.CloudSyncWorker
@@ -1144,19 +1146,40 @@ class ExpenseRepositoryImpl @Inject constructor(
                             }
 
                             val c1 = launch {
-                                creditOweChanges.collect {
+                                creditOweChanges.collect { action ->
+                                    if (action is PostgresAction.Delete) {
+                                        val deletedId = action.oldRecord["id"]?.jsonPrimitive?.contentOrNull
+                                        if (!deletedId.isNullOrBlank()) {
+                                            creditOweDao.deleteCreditOweById(deletedId)
+                                            recomputeAndPersistBalance(userKey)
+                                        }
+                                    }
                                     Log.d("VaultaRealtime", "Realtime change detected on public.credit_owe")
                                     triggerDebouncedDeltaSync()
                                 }
                             }
                             val c2 = launch {
-                                sharedSplitChanges.collect {
+                                sharedSplitChanges.collect { action ->
+                                    if (action is PostgresAction.Delete) {
+                                        val deletedId = action.oldRecord["id"]?.jsonPrimitive?.contentOrNull
+                                        if (!deletedId.isNullOrBlank()) {
+                                            sharedSplitDao.deleteSharedSplitById(deletedId)
+                                            recomputeAndPersistBalance(userKey)
+                                        }
+                                    }
                                     Log.d("VaultaRealtime", "Realtime change detected on public.shared_splits")
                                     triggerDebouncedDeltaSync()
                                 }
                             }
                             val c3 = launch {
-                                transactionChanges.collect {
+                                transactionChanges.collect { action ->
+                                    if (action is PostgresAction.Delete) {
+                                        val deletedId = action.oldRecord["id"]?.jsonPrimitive?.contentOrNull
+                                        if (!deletedId.isNullOrBlank()) {
+                                            dao.deleteExpenseByUuid(deletedId)
+                                            recomputeAndPersistBalance(userKey)
+                                        }
+                                    }
                                     Log.d("VaultaRealtime", "Realtime change detected on public.transactions")
                                     triggerDebouncedDeltaSync()
                                 }
@@ -2213,6 +2236,7 @@ class ExpenseRepositoryImpl @Inject constructor(
         val authUid = ensureAuthenticatedSession()
         if (authUid.isNullOrBlank()) {
             Log.e("VaultaSync", "Cannot push credit_owe ${entry.id}: no active authenticated Supabase session")
+            context?.let { CloudSyncWorker.enqueue(it) }
             return
         }
         try {
@@ -2361,6 +2385,7 @@ class ExpenseRepositoryImpl @Inject constructor(
         val authUid = ensureAuthenticatedSession()
         if (authUid.isNullOrBlank()) {
             Log.w("VaultaSync", "No active Supabase auth session for pushMoneyRecapToCloud (${recap.id})")
+            context?.let { CloudSyncWorker.enqueue(it) }
             return
         }
         try {
@@ -2373,6 +2398,7 @@ class ExpenseRepositoryImpl @Inject constructor(
             Log.d("VaultaSync", "Successfully pushed money_recap ${recap.id} to Supabase")
         } catch (e: Exception) {
             Log.e("VaultaSync", "Failed pushing money_recap ${recap.id} to Supabase: ${e.message}", e)
+            context?.let { CloudSyncWorker.enqueue(it) }
         }
     }
 }

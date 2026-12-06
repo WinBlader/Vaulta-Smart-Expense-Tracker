@@ -510,7 +510,9 @@ fun SplitBillDialog(
                                 } else if (participant.lookupResult != null && participant.contact.isNotBlank() && !participant.contact.contains("*")) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     if (participant.lookupResult.found) {
-                                        val nameToShow = participant.lookupResult.displayName ?: "Vaulta user"
+                                        val nameToShow = participant.lookupResult.displayName?.takeIf {
+                                            it.isNotBlank() && !it.equals("Vaulta User", ignoreCase = true)
+                                        } ?: "Linked Member"
                                         Text(
                                             text = "✓ Registered on Vaulta ($nameToShow)",
                                             fontSize = 11.5.sp,

@@ -1181,7 +1181,7 @@ class SupabaseAuthService @Inject constructor(
                 if (matched != null && matched.userId.isNotBlank()) {
                     val resolvedName = matched.displayName.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
                         ?: DisplayNameResolver.extractContactFallback(cleanQuery)
-                        ?: "Vaulta User"
+                        ?: "Member"
                     return@withContext com.waleed.vaulta.android.data.model.ContactLookupResult(
                         found = true,
                         userId = matched.userId,

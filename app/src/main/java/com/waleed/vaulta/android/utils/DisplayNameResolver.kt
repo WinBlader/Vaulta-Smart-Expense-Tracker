@@ -85,7 +85,7 @@ object DisplayNameResolver {
      * 2. Non-blank profile.username
      * 3. Non-blank saved person_name / participant_name (excluding "Vaulta User" / "...")
      * 4. Email local-part (before @) or formatted phone number from contact / profile
-     * 5. Absolute last resort: "Vaulta User"
+     * 5. Absolute last resort: "Member"
      */
     fun resolveDisplayName(
         profile: ProfileDto? = null,
@@ -99,6 +99,6 @@ object DisplayNameResolver {
         extractContactFallback(fallbackContact)?.let { return it }
         extractContactFallback(profile?.email)?.let { return it }
         extractContactFallback(profile?.cleanPhoneNumber)?.let { return it }
-        return "Vaulta User"
+        return "Member"
     }
 }
