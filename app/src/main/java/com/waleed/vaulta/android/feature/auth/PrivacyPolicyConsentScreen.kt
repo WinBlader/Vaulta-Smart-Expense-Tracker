@@ -235,7 +235,7 @@ fun PrivacyPolicyConsentScreen(
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
-                    text = "Last updated: November 27th, 2026",
+                    text = "Last updated: December 7th, 2026",
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontFamily = InterFontFamily,
                         fontWeight = FontWeight.Medium,
@@ -297,7 +297,7 @@ fun PrivacyPolicyConsentScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
             PolicySubheading(title = "C. Device Permissions & Services")
-            PolicyBodyText(text = "• Contacts (READ_CONTACTS): Optional on-device contact picker used solely when selecting a participant for Split Bill or Credit/Owe. Contacts are accessed locally on-device only when you explicitly tap \"Pick Contact\" to populate name and phone. Vaulta never uploads, scans, or saves your address book to any server.\n• Notifications (POST_NOTIFICATIONS): Used to alert you when your spending approaches or exceeds budget limits, when your account balance falls below zero, and to confirm automatically logged transactions when Auto-Detect is enabled. We do not send marketing notifications.\n• Notification Access Service (BIND_NOTIFICATION_LISTENER_SERVICE): Optional, strictly opt-in capability used solely for the on-device Auto-Detect Transactions feature to read incoming SMS, UPI/banking app, and verified bank transaction email alerts. All parsing runs locally on your device and raw text is never transmitted to external servers. Personal chats and newsletters are ignored.\n• Vibration (VIBRATE): Used to provide haptic feedback during alerts and reminders.\n• Network Access (INTERNET, ACCESS_NETWORK_STATE): Used to communicate with backend authentication and cloud sync services.")
+            PolicyBodyText(text = "• Contacts (READ_CONTACTS): Optional on-device contact picker used solely when selecting a participant for Split Bill or Credit/Owe. Contacts are accessed locally on-device only when you explicitly tap \"Pick Contact\" to populate name and phone. Vaulta never uploads, scans, or saves your address book to any server.\n• Notifications (POST_NOTIFICATIONS): Used to alert you when your spending approaches or exceeds budget limits, when your account balance falls below zero, and to confirm automatically logged transactions when Auto-Detect is enabled. We do not send marketing notifications.\n• Notification Access Service (BIND_NOTIFICATION_LISTENER_SERVICE): Optional, strictly opt-in capability used solely for the on-device Auto-Detect Transactions feature to read incoming SMS, UPI/banking app, WhatsApp Pay alert, and verified bank transaction email notifications without requesting READ_SMS or GET_ACCOUNTS. All parsing and temporary deduplication run locally on your device and raw text is never transmitted to external servers. Personal chats (regular WhatsApp, Telegram, Instagram, Discord, etc.), personal emails, and newsletters are ignored.\n• Vibration (VIBRATE): Used to provide haptic feedback during alerts and reminders.\n• Network Access (INTERNET, ACCESS_NETWORK_STATE): Used to communicate with backend authentication and cloud sync services.")
 
             Spacer(modifier = Modifier.height(12.dp))
             PolicySubheading(title = "D. Optional On-Device Transaction Auto-Detection (SMS, UPI, Bank & Transaction Emails)")

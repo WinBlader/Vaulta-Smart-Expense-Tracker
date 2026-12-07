@@ -35,7 +35,7 @@
 
 ## 📱 About Vaulta
 
-**Vaulta** (`com.waleed.vaulta.android`) is a privacy-focused personal finance application for Android. Built around an **offline-first architecture**, it works seamlessly with or without an internet connection—allowing you to track daily expenses and income, manage monthly budgets, split group bills, track money lent or borrowed, analyze spending trends, auto-log bank/UPI SMS alerts on-device, and export formatted PDF/PNG receipts and statements.
+**Vaulta** (`com.waleed.vaulta.android`) is a privacy-focused personal finance application for Android. Built around an **offline-first architecture**, it works seamlessly with or without an internet connection—allowing you to track daily expenses and income, manage monthly budgets, split group bills, track money lent or borrowed, analyze spending trends, auto-log SMS, UPI app, banking app, and bank transaction email alerts on-device, and export formatted PDF/PNG receipts and statements.
 
 ---
 
@@ -50,12 +50,12 @@
 ### 2. 🤝 Split Bills & Shared Credit / Owe Ledger
 - **Group Bill Splitting:** Split bills among multiple participants using either **Equal Split** or **Custom Split** amounts, with an option to log your personal share separately.
 - **Dedicated Credit & Owe Ledger:** Keep money owed to you and money you owe separated from personal expense budgets while still reflecting real obligations in net balance calculations.
-- **Contacts & Real-Time Cross-User Sync (v1.5.14):** Pick friends reliably from device contacts (supporting primary phone numbers, emails, and `DISPLAY_NAME_PRIMARY`), resolve real Vaulta profile names via `lookup_vaulta_contact` and `get_vaulta_user_names` RPCs (eliminating placeholder `"Vaulta User"` labels), batch-push split bills atomically, and receive instant cross-device updates via auto-reconnecting Supabase Realtime (`credit_owe`, `shared_splits`, `transactions`), 8-second foreground polling fallback, RoomDB v10 offline outbox retry (`isSynced`), and server-side contact auto-linking triggers.
+- **Contacts & Real-Time Cross-User Sync:** Pick friends reliably from device contacts (supporting primary phone numbers, emails, and `DISPLAY_NAME_PRIMARY`), resolve real Vaulta profile names automatically via `lookup_vaulta_contact` and `get_vaulta_user_names` RPCs, batch-push split bills atomically, and receive instant cross-device updates via auto-reconnecting Supabase Realtime (`credit_owe`, `shared_splits`, `transactions`), 8-second foreground polling fallback, RoomDB offline outbox retry, and server-side contact auto-linking triggers.
 - **Flexible Settlements:** Settle individual entries, settle entire split groups in one tap, or apply custom partial settlement amounts.
 
 ### 3. ⚡ On-Device Smart UPI, Bank & Email Alert Auto-Detection
-- **Opt-In Multi-Channel Alert Parsing (v1.5.16):** Uses Android's `NotificationListenerService` (zero `READ_SMS` or `GET_ACCOUNTS` permissions) when enabled by the user to capture both **micro-transactions (`₹1`–`₹500`)** and high-value transactions across **UPI apps** (Google Pay, PhonePe, Paytm, BHIM, CRED, Amazon Pay, WhatsApp Pay), **banking apps** (iMobile Pay, YONO, Axis, HDFC, Kotak, J&K Bank), **system SMS apps**, and **verified bank transaction emails** (Gmail, Outlook, Yahoo, Samsung Email, ProtonMail)—including dual-keyword debits (`"debited ... and credited to merchant"`) and credit card spends.
-- **Cross-Channel 3-Minute Deduplication & Strict Noise Rejection:** Suppresses duplicate logs when SMS, UPI push, and bank email alerts arrive for the same payment within 3 minutes (unless distinct UTR/Ref IDs differ), while ignoring personal chats/emails, OTPs, e-statements, payment requests, bill reminders, failed alerts, and promotional spam.
+- **Opt-In Multi-Channel Alert Parsing:** Uses Android's `NotificationListenerService` (with zero `READ_SMS`, `RECEIVE_SMS`, or `GET_ACCOUNTS` permissions) when enabled by the user to capture both micro-transactions (`₹1`–`₹500`) and standard payments across **UPI apps** (Google Pay, PhonePe, Paytm, BHIM, CRED, Amazon Pay, WhatsApp Pay), **banking apps** (iMobile Pay, YONO, Axis, HDFC, Kotak, J&K Bank), **system SMS apps**, and **verified bank transaction email alerts** (Gmail, Outlook, Yahoo, Samsung Email, ProtonMail)—including dual-keyword debits (`"debited ... and credited to merchant"`) and credit card spends.
+- **Cross-Channel Deduplication & Noise Filtering:** Suppresses duplicate logs when SMS, UPI push, and bank email alerts arrive for the same transaction within a 3-minute window (while preserving distinct payments with different UTR/Ref IDs), and strictly ignores personal chats/emails, OTPs, e-statements, payment requests, bill reminders, failed alerts, and promotional spam.
 - **Private On-Device Processing:** Raw notification content is parsed locally in memory and is never saved or uploaded.
 
 ### 4. 📊 Analytics, Monthly Budgets & Money Recap
@@ -95,7 +95,7 @@
 | 👤 Account & Profile | ⚙️ Settings, Auto-Detect & Theme |
 | :---: | :---: |
 | <img src="screenshots/10_profile_account.png" width="270" alt="Profile Account Details"/> | <img src="screenshots/11_profile_settings.png" width="270" alt="Profile Settings"/> |
-| *Account overview, transaction summary, and cloud sync status.* | *Currency switcher, SMS auto-detect toggle, and theme preferences.* |
+| *Account overview, transaction summary, and cloud sync status.* | *Currency switcher, auto-detect toggle, and theme preferences.* |
 
 ---
 
@@ -138,8 +138,8 @@ Vaulta follows **MVVM (Model-View-ViewModel)** with repository-backed **Unidirec
 |---|---|---|
 | **Language** | [Kotlin](https://kotlinlang.org/) | Native Android development with Coroutines & Flow |
 | **UI Toolkit** | [Jetpack Compose BOM](https://developer.android.com/jetpack/compose) | Declarative UI with Material 3 (`2024.06.00`) |
-| **Local Database** | [Room Database](https://developer.android.com/training/data-storage/room) | `2.6.1` offline-first SQLite with user-scoped tables & safe migrations |
-| **Cloud Backend** | [Supabase Kotlin](https://supabase.com/) | `3.0.0` Authentication, PostgreSQL storage, RPCs & Row Level Security |
+| **Local Database** | [Room Database](https://developer.android.com/training/data-storage/room) | `2.6.1` offline-first SQLite (`v10`) with non-destructive migrations & sync outbox tracking |
+| **Cloud Backend** | [Supabase Kotlin](https://supabase.com/) | `3.0.0` Auth, PostgreSQL storage, Realtime sync, triggers, RPCs & Row Level Security |
 | **Background Sync** | AndroidX WorkManager | Network-aware cloud synchronization (`CloudSyncWorker`) |
 | **Dependency Injection** | [Dagger Hilt](https://dagger.dev/hilt/) | `2.51` modular DI across database, auth, and repositories |
 | **Google Sign-In** | [AndroidX Credentials](https://developer.android.com/training/sign-in/credential-manager) | `1.3.0` Google ID integration via Credential Manager |
@@ -162,7 +162,7 @@ Vaulta-Smart-Expense-Tracker/
 │   │   │   │   │   ├── budget/              # BudgetManager & spending/balance notification helpers
 │   │   │   │   │   ├── dao/                 # Room DAOs (expenses, credit/owe, splits, balance, recaps)
 │   │   │   │   │   ├── model/               # Room entities & network DTOs
-│   │   │   │   │   ├── notification/        # On-device SMS NotificationListenerService & parser
+│   │   │   │   │   ├── notification/        # On-device NotificationListenerService & multi-channel parser
 │   │   │   │   │   ├── repository/          # ExpenseRepository, AuthRepository, BudgetRepository
 │   │   │   │   │   ├── session/             # UserSessionManager & local account preferences
 │   │   │   │   │   ├── sync/                # Background WorkManager cloud sync worker
@@ -241,7 +241,7 @@ Vaulta-Smart-Expense-Tracker/
 ## 🔒 Privacy & Security
 
 - **Offline-First Storage:** Transactions, budgets, and ledgers are stored locally on your device and optionally backed up to a secure backend when signed in.
-- **On-Device SMS Parsing:** When SMS auto-detection is enabled by the user, incoming alerts are parsed strictly in memory on-device; raw notification text is never uploaded.
+- **On-Device Alert Parsing:** When transaction auto-detection is enabled by the user, incoming SMS, UPI, banking app, and bank transaction email alerts are parsed strictly in memory on-device (without `READ_SMS` or `GET_ACCOUNTS`); raw notification text is never uploaded.
 - **No Data Selling or Ads:** Personal and financial data is never shared with advertisers or third-party data brokers.
 - **User Control:** Users can accept/review privacy disclosures upfront, reset local records, or permanently delete their account and cloud data in-app at any time.
 

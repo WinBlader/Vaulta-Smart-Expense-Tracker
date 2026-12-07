@@ -1,6 +1,6 @@
 # Privacy Policy for Vaulta - Smart Expense Tracker
 
-**Last updated:** November 27th, 2026
+**Last updated:** December 7th, 2026
 
 **Vaulta - Smart Expense Tracker** ("Vaulta", "we", "us", or "our"), developed by winblader.org, respects your privacy and is committed to protecting the personal data of our users. This Privacy Policy explains how your information is collected, used, and stored when you use the Vaulta Android application (`com.waleed.vaulta.android`).
 
@@ -27,7 +27,7 @@ When you choose to register or sign in using Email or Google Sign-In, we collect
 ### C. Device Permissions & Services
 - **Contacts (`READ_CONTACTS`):** Strictly optional permission used solely to open an on-device contact picker when adding participants in Split Bill or Credit/Owe. Vaulta accesses contact details locally on your device only when you explicitly tap "Pick Contact" to auto-fill the participant's name and phone number. Vaulta never uploads, syncs, bulk-scans, or stores your device address book; only the single contact you intentionally pick is looked up via exact match against our secure backend to link registered accounts.
 - **Notifications (`POST_NOTIFICATIONS`):** Used to alert you when your spending approaches or exceeds budget limits, when your account balance falls below zero, and to confirm automatically logged transactions when Auto-Detect is enabled. We do not send marketing notifications.
-- **Notification Access Service (`NotificationListenerService` / `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE`):** Optional, strictly opt-in capability used solely for the on-device **Auto-Detect Transactions** feature to read incoming **SMS, payment/banking app, and verified bank transaction email alert notifications** (e.g., Google Messages, UPI/bank apps, or transaction alert previews in Gmail/Outlook). All parsing runs locally on your device and raw notification text is never transmitted to external servers. Personal chats (Telegram, Instagram, Discord, etc.), personal emails, and newsletters are ignored.
+- **Notification Access Service (`NotificationListenerService` / `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE`):** Optional, strictly opt-in capability used solely for the on-device **Auto-Detect Transactions** feature to read incoming **SMS, UPI/payment app, banking app, WhatsApp Pay alert, and verified bank transaction email notifications** (e.g., Google Messages, GPay/PhonePe/Paytm, bank apps, or bank transaction previews in Gmail/Outlook). All parsing and temporary deduplication run locally on your device, raw notification text is never transmitted to external servers, and Vaulta does not request `READ_SMS`, `RECEIVE_SMS`, or `GET_ACCOUNTS` permissions. Personal chats (regular WhatsApp, Telegram, Instagram, Discord, etc.), personal emails, and newsletters are ignored.
 - **Vibration (`VIBRATE`):** Used to provide haptic feedback during alerts and reminders.
 - **Network Access (`INTERNET`, `ACCESS_NETWORK_STATE`):** Used to communicate with backend authentication and cloud sync services.
 
