@@ -138,13 +138,18 @@ object TransactionNotificationParser {
     val ALLOWED_SMS_PACKAGES = setOf(
         "com.google.android.apps.messaging",  // Google Messages
         "com.android.mms",                    // Standard Android / AOSP MMS
+        "com.android.messaging",              // AOSP Messaging
         "com.samsung.android.messaging",      // Samsung Messages
         "com.miui.mms",                       // Xiaomi / MIUI / HyperOS Messaging
+        "com.xiaomi.midrop",                  // Xiaomi messaging / forwarder package
         "com.android.mms.service",            // MMS Service
         "com.oneplus.mms",                    // OnePlus SMS
         "com.oppo.mms",                       // Oppo SMS
         "com.coloros.mms",                    // ColorOS / Realme SMS
+        "com.realme.mms",                     // Realme SMS
         "com.vivo.message",                   // Vivo SMS
+        "com.hihonor.mms",                    // Honor SMS
+        "com.nothing.mms",                    // Nothing SMS
         "com.microsoft.android.smsorganizer", // Microsoft SMS Organizer
         "com.motorola.messaging",             // Motorola Messages
         "com.huawei.message",                 // Huawei Messages
@@ -152,6 +157,59 @@ object TransactionNotificationParser {
         "com.asus.message",                   // Asus Messages
         "com.sonyericsson.conversations"      // Sony Xperia Messages
     )
+
+    // Major Indian UPI apps, wallets, and banking applications
+    val ALLOWED_UPI_PACKAGES = setOf(
+        "com.google.android.apps.nbu.paisa.user", // Google Pay
+        "com.phonepe.app",                        // PhonePe
+        "com.phonepe.app.business",               // PhonePe Business
+        "net.one97.paytm",                        // Paytm
+        "com.paytm.business",                     // Paytm for Business
+        "in.org.npci.upiapp",                     // BHIM UPI
+        "com.dreamplug.androidapp",               // CRED
+        "in.amazon.mShop.android.shopping",       // Amazon Pay
+        "com.naviapp",                            // Navi UPI
+        "money.super.upi",                        // super.money
+        "com.mobikwik_new",                       // MobiKwik
+        "com.freecharge.android",                 // Freecharge
+        "com.fampay.in",                          // FamPay
+        "indwin.c3.shareapp",                     // Slice
+        "money.jupiter",                          // Jupiter
+        "com.epifi.paisa",                        // Fi Money
+        "com.bharatpe.app",                       // BharatPe
+        "in.co.bharatpe.merchant"                 // BharatPe Merchant
+    )
+
+    val ALLOWED_BANK_PACKAGES = setOf(
+        "com.sbi.lotusintouch",                   // SBI YONO
+        "com.sbi.SBIFreedomPlus",                 // SBI YONO Lite
+        "com.snapwork.hdfc",                      // HDFC MobileBanking
+        "com.hdfc.payzapp",                       // HDFC PayZapp
+        "com.enstage.wibmo.hdfc",                 // HDFC PayZapp Legacy
+        "com.csam.icici.bank.imobile",            // ICICI iMobile Pay
+        "com.axis.mobile",                        // Axis Mobile
+        "com.msf.kbank.mobile",                   // Kotak Mobile Banking
+        "com.kotak.bank.mobile",                  // Kotak Mobile Banking
+        "com.kotak811.mobile",                    // Kotak 811
+        "com.Version1",                           // PNB One
+        "com.pnb.one",                            // PNB One
+        "com.bankofbaroda.mconnect",              // BOB World / mConnect
+        "com.baroda.mpassbook",                   // BOB mPassbook
+        "com.lcode.jkbank",                       // J&K Bank
+        "com.mgs.jkbank",                         // J&K Bank mPay
+        "com.jkb.mpay",                           // J&K Bank mPay Delight
+        "com.infrasofttech.jkbank",               // J&K Bank Mobile
+        "com.canara.mobilebanking",               // Canara ai1
+        "com.infrasofttech.CentralBank",          // Central Bank of India
+        "com.idfcfirstbank.optimus",              // IDFC FIRST Bank
+        "com.fedmobile",                          // Federal Bank FedMobile
+        "com.indusind.mobile",                    // IndusMobile
+        "com.yesbank",                            // IRIS by YES Bank
+        "com.aubank.aumb",                        // AU 0101
+        "com.myairtelapp"                         // Airtel Thanks / Payments Bank
+    )
+
+    val ALLOWED_PAYMENT_AND_BANK_PACKAGES = ALLOWED_UPI_PACKAGES + ALLOWED_BANK_PACKAGES
 
     // Explicitly blocked social, instant messaging, and chat apps
     val BLOCKED_PACKAGES = setOf(
@@ -198,42 +256,69 @@ object TransactionNotificationParser {
         return ALLOWED_SMS_PACKAGES.contains(packageName)
     }
 
+    /**
+     * Checks whether the notification package is an authorized SMS app OR a recognized UPI/banking app.
+     * Strictly rejects chat/social apps and unknown non-financial packages.
+     */
+    fun isAllowedNotificationPackage(packageName: String, defaultSmsPackage: String? = null): Boolean {
+        if (packageName.isBlank()) return false
+        if (packageName == SELF_PACKAGE) return false
+        if (BLOCKED_PACKAGES.contains(packageName)) return false
+
+        return isSmsPackage(packageName, defaultSmsPackage) ||
+            ALLOWED_PAYMENT_AND_BANK_PACKAGES.contains(packageName)
+    }
+
     // Strict Noise & Scam Filter:
     // Notice: Disclaimers like "Bank never asks for OTP" or "Do not share OTP" are NOT treated as OTP prompts!
     // Only real OTP/auth challenges or failed/declined transactions are filtered.
     private val OTP_PROMPT_REGEX = Regex(
-        """(?i)\b(?:is\s+your\s+otp|otp\s+is\s*:?\s*\d+|\byour\s+otp\s+(?:for|is)\b|\buse\s+(?:the\s+)?otp\s+\d+|\bone[- ]time\s+password\s+is\b|\bverification\s+code\s+is\s*:?\s*\d+|\buse\s+code\s+\d+\s+to\b|\blogin\s+otp\b|\botp\s+to\s+verify\b|\benter\s+otp\b|\bsecret\s+code\s+is\b)"""
+        """(?i)\b(?:is\s+your\s+otp|otp\s+is\s*:?\s*\d+|\byour\s+otp\s+(?:for|is|:)\b|\buse\s+(?:the\s+)?otp\s+\d+|\bone[- ]time\s+password(?:\s+is|\s*:|\s+for)|\bverification\s+code(?:\s+is|\s*:)\s*\d+|\buse\s+code\s+\d+\s+to\b|\blogin\s+otp\b|\botp\s+to\s+verify\b|\benter\s+otp\b|\bsecret\s+code\s+is\b)"""
     )
 
     private val FAILED_TRANSACTION_REGEX = Regex(
-        """(?i)\b(?:(?:transaction|payment|transfer|order)\s+(?:has\s+)?(?:failed|declined|cancelled|canceled|rejected)|(?:failed|declined|unsuccessful|rejected)\s+(?:to\s+debit|to\s+credit|transaction|payment|transfer)|insufficient\s+(?:funds|balance)|payment\s+(?:of\s+.*?\s+)?(?:failed|declined|unsuccessful)|(?:transaction|payment)\s+reversed\s+due\s+to\s+failure)\b"""
+        """(?i)\b(?:(?:transaction|payment|transfer|order)\s+(?:of\s+.*?\s+)?(?:has\s+|was\s+)?(?:failed|declined|cancelled|canceled|rejected|unsuccessful|reversed)|(?:failed|declined|unsuccessful|rejected)\s+(?:to\s+debit|to\s+credit|transaction|payment|transfer)|insufficient\s+(?:funds|balance)|payment\s+reversed\s+due\s+to\s+failure)\b"""
     )
 
     private val REQUEST_OR_MANDATE_REGEX = Regex(
-        """(?i)\b(?:has\s+requested|requested\s+(?:money|payment|[₹$€£]|rs\.?|inr|usd)|collect\s+request|payment\s+request|autopay\s+mandate\s+created|mandate\s+registered|request\s+received)\b"""
+        """(?i)\b(?:has\s+requested|requested\s+(?:money|payment|[₹$€£]|rs\.?|inr|usd)|approve\s+payment|collect\s+request|payment\s+request|bill\s+reminder|(?:payment|bill|amount|emi)\s+due\b|due\s+(?:on|by)\s+\d|autopay\s+mandate\s+created|mandate\s+registered|request\s+received)\b"""
     )
 
     private val PROMO_REGEX = Regex(
-        """(?i)\b(?:win\s+up\s+to|flat\s+\d+%\s+off|pre[- ]approved\s+loan|apply\s+now|claim\s+your|special\s+offer|congratulations\s+you\s+won|credit\s+score|cibil\s+score|credit\s+report|instant\s+loan)\b"""
+        """(?i)\b(?:win\s+up\s+to|cashback\s+offer|flat\s+\d+%\s+off|pre[- ]approved\s+loan|apply\s+now|claim\s+your|special\s+offer|congratulations\s+you\s+won|credit\s+score|cibil\s+score|credit\s+report|instant\s+loan)\b"""
     )
 
     // Financial & banking context verification
-    // Ensures casual chat messages or random text messages mentioning numbers/currencies
-    // without genuine banking/account context are strictly ignored.
+    // Matches currency + transaction indicator across Indian UPI apps and bank SMS/app alerts
+    // while keeping casual chat messages cleanly excluded.
     private val FINANCIAL_CONTEXT_REGEX = Regex(
-        """(?i)\b(?:a/c|acct|account|card\b|ending\s+(?:in\s+)?(?:\d+|x+)|upi|vpa|utr|ref(?:\s*no\.?)?|txn|trans|bank|neft|rtgs|imps|pos\b|atm\b|bal(?:ance)?|avl\.?\s*bal|debited\s+(?:from|by|with|for)|is\s+debited|debited\b|credited\s+(?:to|with|by|for)|is\s+credited|credited\b|paid\s+(?:to|at|you)|has\s+paid|sent\s+(?:to|you)|has\s+sent|transferred\s+(?:to|from)|has\s+transferred|deposited\s+(?:in|into)|withdrawn|payment\s+(?:of|to|from)|received\s+(?:from|via)|money\s+received)\b"""
+        """(?i)(?:\b(?:a/c|acct|account|card\b|ending\s+(?:in\s+)?(?:\d+|x+)|upi|vpa|utr|ref(?:\s*no\.?)?|txn|trans|transfer|transferred|bank|neft|rtgs|imps|pos\b|atm\b|bal(?:ance)?|avl\.?\s*bal|debited|credited|paid|sent|received|deposited|withdrawn|withdrawal|spent|purchase|purchased|payment)\b|upi/(?:dr|cr))"""
     )
 
-    // Income indicators (money coming IN to the user)
-    // Phrases like "paid you", "sent you", "transferred to you" clearly signify the user is the recipient!
+    // Explicit incoming P2P / user-credit indicators (money coming IN to the user)
+    private val EXPLICIT_INCOMING_P2P_REGEX = Regex(
+        """(?i)\b(?:(?:has\s+)?(?:paid|sent|transferred)\s+you|paid\s+to\s+you|you\s+received|received\s+from|received\s+(?:[₹$€£]|rs\.?|inr|usd|eur|gbp|aed|sar|sgd|aud|cad|jpy)\s*[\d,.]|money\s+received|payment\s+from)\b"""
+    )
+
+    // Explicit user-account debit indicators — checked FIRST so "debited ... and credited to <merchant>"
+    // and credit-card spend alerts always classify as Expense.
+    private val EXPLICIT_DEBIT_REGEX = Regex(
+        """(?i)(?:\b(?:debited\s+(?:from|by|with|for)|is\s+debited|has\s+been\s+debited|amt\.?\s*debited|amount\s+debited|debited|paid\s+to|paid\s+at|paid\s+(?:[₹$€£]|rs\.?|inr|usd|eur|gbp|aed|sar)|you\s+paid|you\s+sent|sent\s+to|sent\s+(?:[₹$€£]|rs\.?|inr|usd|eur|gbp|aed|sar)|payment\s+of|spent\s+on|spent\s+at|withdrawn|withdrawal|purchase\s+of|purchase\s+at|purchased|transferred\s+to(?!\s+you\b|\s+your\b)|trf\s+to)\b|upi/dr)"""
+    )
+
+    // Explicit user-account credit indicators — excludes generic "credited to <merchant>" and "credit card"
+    private val EXPLICIT_CREDIT_REGEX = Regex(
+        """(?i)(?:\b(?:credited\s+to\s+(?:your|a/c|acct|account)|(?:your\s+)?(?:a/c|acct|account)\b.{0,40}?\bis\s+credited|is\s+credited|has\s+been\s+credited|credited\s+with|credited\s+by|deposited\s+(?:in|into)|refunded|refund\s+of|cashback|salary)\b|upi/cr)"""
+    )
+
+    // Fallback income indicators (avoid matching "credit card" / "credit score")
     private val INCOME_REGEX = Regex(
-        """(?i)\b(paid\s+you|has\s+paid\s+you|sent\s+you|has\s+sent\s+you|transferred\s+to\s+you|paid\s+to\s+you|payment\s+from|received\s+from|credited\s+to|credited\s+with|credited\s+by|credited\s+for|deposited\s+in|deposited\s+into|credited|credit|received|deposited|deposit|refund|refunded|cashback|salary|payout|transfer\s+from|transferred\s+from|you\s+received|money\s+received)\b"""
+        """(?i)\b(paid\s+you|has\s+paid\s+you|sent\s+you|has\s+sent\s+you|transferred\s+to\s+you|paid\s+to\s+you|payment\s+from|received\s+from|credited\s+to\s+(?:your|a/c|acct|account)|credited\s+with|credited\s+by|credited\s+for|deposited\s+in|deposited\s+into|credited|credit(?!\s+card\b|\s+score\b|\s+limit\b|\s+report\b)|received|deposited|deposit|refund|refunded|cashback|salary|payout|transfer\s+from|transferred\s+from|you\s+received|money\s+received)\b"""
     )
 
-    // Expense indicators (money going OUT from the user)
-    // Note: Do NOT match standalone "paid" or "sent" if immediately followed by "you" (which means incoming money)!
+    // Fallback expense indicators (avoid matching "paid you" / "sent you")
     private val EXPENSE_REGEX = Regex(
-        """(?i)\b(you\s+paid|paid\s+to|paid\s+at|payment\s+to|payment\s+of|you\s+sent|sent\s+to|transfer\s+to|transferred\s+to|debited\s+from|debited\s+by|debited\s+with|debited\s+for|debited|debit|spent|withdrawn|withdrawal|purchased|purchase|charged|charge|pos\s+txn|atm|paid(?!\s+you\b)|sent(?!\s+you\b))\b"""
+        """(?i)(?:\b(you\s+paid|paid\s+to|paid\s+at|payment\s+to|payment\s+of|you\s+sent|sent\s+to|transfer\s+to|transferred\s+to(?!\s+you\b|\s+your\b)|trf\s+to|debited\s+from|debited\s+by|debited\s+with|debited\s+for|debited|debit|spent|withdrawn|withdrawal|purchased|purchase|charged|charge|pos\s+txn|atm|paid(?!\s+you\b)|sent(?!\s+you\b))\b|upi/dr)"""
     )
 
     // Balances to strip before amount search so available balances are not mistaken for transaction amounts
@@ -275,8 +360,8 @@ object TransactionNotificationParser {
         postTime: Long = System.currentTimeMillis(),
         defaultSmsPackage: String? = null
     ): ParsedTransaction? {
-        // Enforce SMS-only package filtering (reject chat, social, or unauthorized apps)
-        if (!isSmsPackage(packageName, defaultSmsPackage)) {
+        // Enforce recognized SMS, UPI, and bank package filtering (reject chat, social, or unauthorized apps)
+        if (!isAllowedNotificationPackage(packageName, defaultSmsPackage)) {
             return null
         }
 
@@ -306,29 +391,30 @@ object TransactionNotificationParser {
             return null
         }
 
-        // 2. Classify transaction type (Income vs Expense)
+        // 2. Strict Debit-First Disambiguation (Classify Expense vs Income)
+        val hasExplicitIncomingP2p = EXPLICIT_INCOMING_P2P_REGEX.containsMatchIn(combinedText)
+        val hasExplicitDebit = EXPLICIT_DEBIT_REGEX.containsMatchIn(combinedText)
+        val hasExplicitCredit = EXPLICIT_CREDIT_REGEX.containsMatchIn(combinedText)
         val hasIncome = INCOME_REGEX.containsMatchIn(combinedText)
         val hasExpense = EXPENSE_REGEX.containsMatchIn(combinedText)
 
-        if (!hasIncome && !hasExpense) {
+        if (!hasExplicitIncomingP2p && !hasExplicitDebit && !hasExplicitCredit && !hasIncome && !hasExpense) {
             return null
         }
 
-        // Priority resolution:
-        // Phrases like "paid you", "sent you", "transferred to you", "payment from" are 100% incoming income.
-        val hasExplicitPaidYou = Regex("""(?i)\b(?:has\s+)?(?:paid|sent|transferred)\s+you\b""").containsMatchIn(combinedText)
-        val hasExplicitYouPaid = Regex("""(?i)\b(?:you\s+paid|you\s+sent|paid\s+to|paid\s+at|sent\s+to|debited)\b""").containsMatchIn(combinedText)
-
         val type = when {
-            hasExplicitPaidYou && !hasExplicitYouPaid -> "Income"
-            hasExplicitYouPaid && !hasExplicitPaidYou -> "Expense"
+            hasExplicitIncomingP2p && !hasExplicitDebit -> "Income"
+            // Check explicit user-account debit FIRST so "debited ... and credited to <merchant>" classifies as Expense
+            hasExplicitDebit && !hasExplicitCredit && !hasExplicitIncomingP2p -> "Expense"
+            hasExplicitCredit && !hasExplicitDebit -> "Income"
+            hasExplicitDebit -> "Expense"
             hasIncome && !hasExpense -> "Income"
             hasExpense && !hasIncome -> "Expense"
             else -> {
                 val incomeMatch = INCOME_REGEX.find(combinedText)
                 val expenseMatch = EXPENSE_REGEX.find(combinedText)
                 if (incomeMatch != null && expenseMatch != null) {
-                    if (incomeMatch.range.first < expenseMatch.range.first) "Income" else "Expense"
+                    if (expenseMatch.range.first <= incomeMatch.range.first) "Expense" else "Income"
                 } else if (hasIncome) {
                     "Income"
                 } else {
@@ -363,9 +449,9 @@ object TransactionNotificationParser {
         val category = mapCategory(rawMerchant, combinedText, type)
 
         val appNames = listOf(
-            "google pay", "phonepe", "paytm", "bhim", "paypal", "venmo", "cash app",
-            "zelle", "revolut", "wise", "monzo", "apple pay", "wallet", "messages", "sms",
-            "message", "messaging"
+            "google pay", "gpay", "phonepe", "paytm", "bhim", "cred", "amazon pay", "paypal",
+            "venmo", "cash app", "zelle", "revolut", "wise", "monzo", "apple pay", "wallet",
+            "messages", "sms", "message", "messaging"
         )
         val titleIsAppName = appNames.any { title.contains(it, ignoreCase = true) }
 
@@ -391,7 +477,14 @@ object TransactionNotificationParser {
             if (fallbackBank != null) {
                 if (type == "Expense") "Paid via $fallbackBank" else "Received via $fallbackBank"
             } else {
-                if (type == "Expense") "Paid via UPI" else "Received via UPI"
+                if (type == "Expense") {
+                    val isUpi = ALLOWED_UPI_PACKAGES.contains(packageName) ||
+                        combinedText.contains("upi", ignoreCase = true) ||
+                        combinedText.contains("vpa", ignoreCase = true)
+                    if (isUpi) "Paid via UPI" else "Bank Debit"
+                } else {
+                    "Received via UPI"
+                }
             }
         }
 
@@ -464,9 +557,9 @@ object TransactionNotificationParser {
      */
     private fun extractMerchant(title: String, body: String, packageName: String): String? {
         val appNames = listOf(
-            "google pay", "phonepe", "paytm", "bhim", "paypal", "venmo", "cash app",
-            "zelle", "revolut", "wise", "monzo", "apple pay", "wallet", "messages", "sms",
-            "message", "messaging"
+            "google pay", "gpay", "phonepe", "paytm", "bhim", "cred", "amazon pay", "paypal",
+            "venmo", "cash app", "zelle", "revolut", "wise", "monzo", "apple pay", "wallet",
+            "messages", "sms", "message", "messaging"
         )
         val titleIsAppName = appNames.any { title.contains(it, ignoreCase = true) }
 
@@ -556,39 +649,52 @@ object TransactionNotificationParser {
             }
         }
 
-        // 2. Explicit phrases: (?:paid to|sent to|trf to|transferred to|to|paid)\s+([A-Za-z][A-Za-z0-9 .&'_-]{1,40})
-        // stopping before via, on, ref, upi, from, a/c, at, or newline
+        // 2. Explicit outgoing phrases:
+        // "credited to <merchant>", "transferred to <name>", "paid to <name>", "sent to <name>", "spent at <merchant>", "to <vpa/name>"
         val explicitPayeePattern = Regex(
-            """(?i)\b(?:paid\s+to|sent\s+to|trf\s+to|transferred\s+to|to|paid)\s+([A-Za-z][A-Za-z0-9\s.&'_-]{1,40}?)(?:\s+(?:via|using|on\s+\d|ref|refno|rrn|upi|from|a/c|acct|at|bal|avl|\.|\band\b|$)|\r?\n|$)"""
+            """(?i)\b(?:credited\s+to|transferred\s+to|trf\s+to|paid\s+to|sent\s+to|spent\s+(?:at|on)|purchase\s+at|to|paid)\s+(?:vpa\s*:?\s*)?([A-Za-z0-9][A-Za-z0-9\s.&'_@-]{1,40}?)(?=\s+(?:via|using|with|on\s+\d|ref|refno|rrn|upi|from|a/c|acct|at|bal|avl|and\b|[₹$€£]|rs\.?|inr|usd|eur|gbp)|\.\s|\.$|\r?\n|$)"""
         )
         val explicitMatches = explicitPayeePattern.findAll(fullText)
         for (m in explicitMatches) {
             val rawCandidate = m.groupValues[1].trim()
+            if (rawCandidate.matches(Regex("""^(?i)(?:your|a/c|acct|account)\b.*$"""))) continue
+            if (rawCandidate.contains("@")) {
+                formatVpaHandle(rawCandidate)?.let { return it }
+                continue
+            }
             val cleaned = cleanMerchantName(rawCandidate)
             if (cleaned.isNotBlank()) {
                 return cleaned
             }
         }
 
-        // 3. VPA fallback: if a UPI ID like rahul.sharma@okicici or rahul@upi is present
-        // format the username before @ cleanly (Rahul Sharma)
-        val vpaPattern = Regex("""(?i)\b([a-zA-Z][a-zA-Z0-9.\-_]{1,30})@([a-zA-Z0-9]{2,15})\b""")
+        // 3. VPA fallback: if a UPI ID like rahul.sharma@okicici or 9876543210@ybl is present
+        val vpaPattern = Regex("""(?i)\b([A-Za-z0-9][A-Za-z0-9.\-_]{1,30}@[A-Za-z0-9]{2,15})\b""")
         val vpaMatch = vpaPattern.find(fullText)
         if (vpaMatch != null) {
-            val vpaUser = vpaMatch.groupValues[1]
-            val cleanedUser = vpaUser.replace(Regex("""[._\-]+"""), " ").trim()
-            if (cleanedUser.count { it.isLetter() } >= 2 && !cleanedUser.matches(Regex("""^\d+$"""))) {
-                val formatted = cleanedUser.split(" ")
-                    .filter { it.isNotBlank() }
-                    .joinToString(" ") { word ->
-                        word.lowercase(Locale.US).replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
-                    }
-                val cleaned = cleanMerchantName(formatted)
-                if (cleaned.isNotBlank()) return cleaned
-            }
+            formatVpaHandle(vpaMatch.groupValues[1])?.let { return it }
         }
 
         return null
+    }
+
+    private fun formatVpaHandle(rawVpa: String): String? {
+        val vpaUser = rawVpa.substringBefore("@").trim()
+        val vpaBank = rawVpa.substringAfter("@", "").trim()
+        if (vpaUser.isBlank() || vpaBank.isBlank()) return null
+        if (vpaUser.all { it.isDigit() }) {
+            return "${vpaUser}@${vpaBank.lowercase(Locale.US)}"
+        }
+        val cleanedUser = vpaUser.replace(Regex("""[._\-]+"""), " ").trim()
+        if (cleanedUser.count { it.isLetter() } < 2 || cleanedUser.matches(Regex("""^\d+$"""))) {
+            return null
+        }
+        val formatted = cleanedUser.split(" ")
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { word ->
+                word.lowercase(Locale.US).replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+            }
+        return cleanMerchantName(formatted).takeIf { it.isNotBlank() }
     }
 
     private fun cleanMerchantName(name: String): String {

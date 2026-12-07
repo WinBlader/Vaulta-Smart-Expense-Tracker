@@ -53,9 +53,9 @@
 - **Contacts & Real-Time Cross-User Sync (v1.5.14):** Pick friends reliably from device contacts (supporting primary phone numbers, emails, and `DISPLAY_NAME_PRIMARY`), resolve real Vaulta profile names via `lookup_vaulta_contact` and `get_vaulta_user_names` RPCs (eliminating placeholder `"Vaulta User"` labels), batch-push split bills atomically, and receive instant cross-device updates via auto-reconnecting Supabase Realtime (`credit_owe`, `shared_splits`, `transactions`), 8-second foreground polling fallback, RoomDB v10 offline outbox retry (`isSynced`), and server-side contact auto-linking triggers.
 - **Flexible Settlements:** Settle individual entries, settle entire split groups in one tap, or apply custom partial settlement amounts.
 
-### 3. ⚡ On-Device Smart SMS Auto-Detection
-- **Opt-In Bank & UPI Alert Parsing:** Uses Android's `NotificationListenerService` when enabled by the user to extract amounts, categories, and merchant/payee names from bank and UPI SMS notifications.
-- **Strict SMS-Only Filtering:** Processes recognized messaging packages only and ignores chat/social applications, OTP messages, and promotional spam.
+### 3. ⚡ On-Device Smart UPI & Bank Auto-Detection
+- **Opt-In Bank & UPI Alert Parsing (v1.5.15):** Uses Android's `NotificationListenerService` when enabled by the user to reliably extract both outgoing **Debits (paid/sent)** and incoming **Credits (received)** across Indian UPI apps (Google Pay, PhonePe, Paytm, BHIM, CRED, Amazon Pay), banking apps, and system SMS/Messages notifications—including dual-keyword bank debits (`"debited ... and credited to merchant"`) and credit card purchases.
+- **Strict Chat Filtering & Noise Rejection:** Ignores WhatsApp, Telegram, social/email apps, OTP codes, payment/collect requests, bill reminders, failed alerts, and promotional spam.
 - **Private On-Device Processing:** Raw notification content is parsed locally in memory and is never saved or uploaded.
 
 ### 4. 📊 Analytics, Monthly Budgets & Money Recap

@@ -671,4 +671,147 @@ class TransactionNotificationParserTest {
         val isAfterWindowDuplicate = TransactionDeduplicator.isDuplicate(250.0, "Expense", "Swiggy", now + 30_000L)
         assertFalse(isAfterWindowDuplicate)
     }
+
+    // ============================================================
+    // 10. Indian UPI & Bank Outgoing Debit / Dual-Keyword Tests (v1.5.15)
+    // ============================================================
+
+    @Test
+    fun testUpiAppOutgoingDebitsWithoutWordDebited() {
+        val gpay = TransactionNotificationParser.parse(
+            packageName = "com.google.android.apps.nbu.paisa.user",
+            title = "Google Pay",
+            text = "Paid ₹250.00 to Zomato"
+        )
+        assertNotNull(gpay)
+        assertEquals("Expense", gpay!!.type)
+        assertEquals(250.0, gpay.amount, 0.01)
+        assertTrue(gpay.title.contains("Zomato", ignoreCase = true))
+
+        val phonepe = TransactionNotificationParser.parse(
+            packageName = "com.phonepe.app",
+            title = "PhonePe",
+            text = "You paid ₹1,200 to Rahul Sharma"
+        )
+        assertNotNull(phonepe)
+        assertEquals("Expense", phonepe!!.type)
+        assertEquals(1200.0, phonepe.amount, 0.01)
+        assertEquals("Paid to Rahul Sharma", phonepe.title)
+
+        val paytm = TransactionNotificationParser.parse(
+            packageName = "net.one97.paytm",
+            title = "Paytm",
+            text = "Sent Rs. 500 to 9876543210@ybl"
+        )
+        assertNotNull(paytm)
+        assertEquals("Expense", paytm!!.type)
+        assertEquals(500.0, paytm.amount, 0.01)
+        assertEquals("Paid to 9876543210@ybl", paytm.title)
+    }
+
+    @Test
+    fun testDualKeywordBankDebitAndCreditedToMerchantClassifiedAsExpense() {
+        val dualKeywordVpa = TransactionNotificationParser.parse(
+            packageName = "com.google.android.apps.messaging",
+            title = "Axis Bank",
+            text = "Your A/c XX4321 is debited by Rs.450.00 and credited to MERCHANT@okaxis"
+        )
+        assertNotNull(dualKeywordVpa)
+        assertEquals("Expense", dualKeywordVpa!!.type)
+        assertEquals(450.0, dualKeywordVpa.amount, 0.01)
+
+        val dualKeywordMerchant = TransactionNotificationParser.parse(
+            packageName = "com.android.mms",
+            title = "SBI",
+            text = "Your A/c XX1234 is debited for Rs.500.00 and credited to Zomato"
+        )
+        assertNotNull(dualKeywordMerchant)
+        assertEquals("Expense", dualKeywordMerchant!!.type)
+        assertEquals(500.0, dualKeywordMerchant.amount, 0.01)
+        assertTrue(dualKeywordMerchant.title.contains("Zomato", ignoreCase = true))
+
+        val creditCardPurchase = TransactionNotificationParser.parse(
+            packageName = "com.snapwork.hdfc",
+            title = "HDFC Bank",
+            text = "HDFC Credit Card: Purchase of Rs 1,200 at Amazon"
+        )
+        assertNotNull(creditCardPurchase)
+        assertEquals("Expense", creditCardPurchase!!.type)
+        assertEquals(1200.0, creditCardPurchase.amount, 0.01)
+    }
+
+    @Test
+    fun testIndianIncomingCreditsClassifiedAsIncome() {
+        val uPiCredit = TransactionNotificationParser.parse(
+            packageName = "com.google.android.apps.nbu.paisa.user",
+            title = "Google Pay",
+            text = "Received ₹1,500 from Asra Wani"
+        )
+        assertNotNull(uPiCredit)
+        assertEquals("Income", uPiCredit!!.type)
+        assertEquals(1500.0, uPiCredit.amount, 0.01)
+        assertEquals("Received from Asra Wani", uPiCredit.title)
+
+        val bankCredit = TransactionNotificationParser.parse(
+            packageName = "com.google.android.apps.messaging",
+            title = "J&K Bank",
+            text = "Rs 2000.00 credited to your A/c XX4321"
+        )
+        assertNotNull(bankCredit)
+        assertEquals("Income", bankCredit!!.type)
+        assertEquals(2000.0, bankCredit.amount, 0.01)
+    }
+
+    @Test
+    fun testRequestsOtpsAndFailedPaymentsAreIgnored() {
+        assertNull(
+            TransactionNotificationParser.parse(
+                packageName = "com.google.android.apps.nbu.paisa.user",
+                title = "Google Pay",
+                text = "Rahul requested ₹500"
+            )
+        )
+        assertNull(
+            TransactionNotificationParser.parse(
+                packageName = "com.google.android.apps.messaging",
+                title = "HDFC Bank",
+                text = "OTP is 482910 for txn of Rs 500 on A/c XX1234"
+            )
+        )
+        assertNull(
+            TransactionNotificationParser.parse(
+                packageName = "com.phonepe.app",
+                title = "PhonePe",
+                text = "Payment of ₹300 failed"
+            )
+        )
+        assertNull(
+            TransactionNotificationParser.parse(
+                packageName = "com.google.android.apps.messaging",
+                title = "SBI",
+                text = "Approve payment of ₹999 for A/c XX1234"
+            )
+        )
+    }
+
+    @Test
+    fun testDebitFallbackTitlesWhenNoPayeePresent() {
+        val upiFallback = TransactionNotificationParser.parse(
+            packageName = "com.google.android.apps.nbu.paisa.user",
+            title = "Google Pay",
+            text = "Paid ₹150.00 via UPI Ref 123456"
+        )
+        assertNotNull(upiFallback)
+        assertEquals("Expense", upiFallback!!.type)
+        assertEquals("Paid via UPI", upiFallback.title)
+
+        val bankFallback = TransactionNotificationParser.parse(
+            packageName = "com.xiaomi.midrop",
+            title = "Messages",
+            text = "A/c XX1234 is debited by Rs.200.00 Ref 998877"
+        )
+        assertNotNull(bankFallback)
+        assertEquals("Expense", bankFallback!!.type)
+        assertEquals("Bank Debit", bankFallback.title)
+    }
 }

@@ -186,8 +186,8 @@ class VaultaNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // 2. Strict SMS-only package filtering (Google Messages / default SMS / OEM SMS)
-        // Explicitly rejects WhatsApp, Telegram, Instagram, Discord, and any non-SMS apps.
+        // 2. Authorized SMS, UPI, and banking app package filtering
+        // Explicitly rejects WhatsApp, Telegram, Instagram, Discord, and non-financial apps.
         val defaultSmsPackage = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
                 android.provider.Telephony.Sms.getDefaultSmsPackage(this)
@@ -199,8 +199,8 @@ class VaultaNotificationListenerService : NotificationListenerService() {
             null
         }
 
-        if (!TransactionNotificationParser.isSmsPackage(sbn.packageName, defaultSmsPackage)) {
-            Log.d(TAG, "Notification ignored: package '${sbn.packageName}' is not an authorized SMS messaging app")
+        if (!TransactionNotificationParser.isAllowedNotificationPackage(sbn.packageName, defaultSmsPackage)) {
+            Log.d(TAG, "Notification ignored: package '${sbn.packageName}' is not an authorized SMS, UPI, or banking app")
             return
         }
 
