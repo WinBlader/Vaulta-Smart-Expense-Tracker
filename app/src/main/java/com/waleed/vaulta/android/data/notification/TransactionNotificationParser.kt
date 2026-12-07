@@ -33,6 +33,30 @@ object NotificationReplayGuard {
         return sha256Hex(rawFingerprint)
     }
 
+    /**
+     * Cross-channel 3-minute transaction bucket key (`type + roundedAmount + 3-minute bucket`)
+     * to prevent double-logging when both a UPI/SMS push and a Bank Email alert arrive for the same payment.
+     */
+    fun buildCrossChannelKey(
+        normalizedAmount: Double,
+        type: String,
+        postTime: Long
+    ): String {
+        val bucket3Min = postTime / 180_000L
+        val roundedAmt = kotlin.math.round(normalizedAmount)
+        val raw = "${type.trim().uppercase(Locale.US)}|$roundedAmt|$bucket3Min"
+        return "cc_${sha256Hex(raw)}"
+    }
+
+    /**
+     * Extracts an explicit UTR / RRN / Reference / Transaction ID if present,
+     * allowing two distinct same-amount payments within 3 minutes when their ref IDs differ.
+     */
+    fun extractTransactionRefId(rawContent: String): String? {
+        val refRegex = Regex("""(?i)\b(?:utr|rrn|ref(?:\s*no\.?)?|txn(?:\s*id)?)\s*[:#/\-]?\s*([A-Za-z0-9]{6,22})\b""")
+        return refRegex.find(rawContent)?.groupValues?.getOrNull(1)?.trim()?.uppercase(Locale.US)
+    }
+
     private fun sha256Hex(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
@@ -196,6 +220,7 @@ object TransactionNotificationParser {
         "com.bankofbaroda.mconnect",              // BOB World / mConnect
         "com.baroda.mpassbook",                   // BOB mPassbook
         "com.lcode.jkbank",                       // J&K Bank
+        "com.jkb.jkbank",                         // J&K Bank mPay
         "com.mgs.jkbank",                         // J&K Bank mPay
         "com.jkb.mpay",                           // J&K Bank mPay Delight
         "com.infrasofttech.jkbank",               // J&K Bank Mobile
@@ -209,12 +234,19 @@ object TransactionNotificationParser {
         "com.myairtelapp"                         // Airtel Thanks / Payments Bank
     )
 
+    // Email clients evaluated ONLY when the notification clearly comes from a bank/UPI sender with a debit/credit alert
+    val ALLOWED_EMAIL_PACKAGES = setOf(
+        "com.google.android.gm",                  // Gmail
+        "com.microsoft.office.outlook",           // Outlook
+        "com.yahoo.mobile.client.android.mail",   // Yahoo Mail
+        "com.samsung.android.email.provider",     // Samsung Email
+        "ch.protonmail.android"                   // ProtonMail
+    )
+
     val ALLOWED_PAYMENT_AND_BANK_PACKAGES = ALLOWED_UPI_PACKAGES + ALLOWED_BANK_PACKAGES
 
-    // Explicitly blocked social, instant messaging, and chat apps
+    // Explicitly blocked social, instant messaging, and chat apps (WhatsApp is evaluated ONLY for explicit WhatsApp Pay alerts)
     val BLOCKED_PACKAGES = setOf(
-        "com.whatsapp",
-        "com.whatsapp.w4b",
         "org.telegram.messenger",
         "org.telegram.plus",
         "org.thunderdog.challegram",
@@ -233,9 +265,7 @@ object TransactionNotificationParser {
         "com.tencent.mm",
         "jp.naver.line.android",
         "org.thoughtcrime.securesms",
-        "com.reddit.frontpage",
-        "com.google.android.gm",
-        "com.microsoft.office.outlook"
+        "com.reddit.frontpage"
     )
 
     /**
@@ -245,6 +275,7 @@ object TransactionNotificationParser {
     fun isSmsPackage(packageName: String, defaultSmsPackage: String? = null): Boolean {
         if (packageName.isBlank()) return false
         if (packageName == SELF_PACKAGE) return false
+        if (packageName == "com.whatsapp" || packageName == "com.whatsapp.w4b") return false
         if (BLOCKED_PACKAGES.contains(packageName)) return false
 
         // 1. Check if matches dynamically detected system default SMS package
@@ -257,17 +288,30 @@ object TransactionNotificationParser {
     }
 
     /**
-     * Checks whether the notification package is an authorized SMS app OR a recognized UPI/banking app.
-     * Strictly rejects chat/social apps and unknown non-financial packages.
+     * Checks whether the notification package is an authorized SMS app, UPI/banking app, or supported email client.
+     * Note: Email apps and WhatsApp are strictly gated by sender/content validation inside [parse].
      */
     fun isAllowedNotificationPackage(packageName: String, defaultSmsPackage: String? = null): Boolean {
         if (packageName.isBlank()) return false
         if (packageName == SELF_PACKAGE) return false
+        if (packageName == "com.whatsapp.w4b") return false
         if (BLOCKED_PACKAGES.contains(packageName)) return false
 
         return isSmsPackage(packageName, defaultSmsPackage) ||
-            ALLOWED_PAYMENT_AND_BANK_PACKAGES.contains(packageName)
+            ALLOWED_PAYMENT_AND_BANK_PACKAGES.contains(packageName) ||
+            ALLOWED_EMAIL_PACKAGES.contains(packageName) ||
+            packageName == "com.whatsapp"
     }
+
+    fun isEmailPackage(packageName: String): Boolean = ALLOWED_EMAIL_PACKAGES.contains(packageName)
+
+    private val EMAIL_BANK_SENDER_REGEX = Regex(
+        """(?i)\b(?:icici|hdfc|sbi|axis|kotak|pnb|bob|bank\s+of\s+baroda|canara|union\s+bank|j\s*&\s*k\s+bank|jk\s*bank|idfc|indusind|yes\s+bank|au\s+bank|federal\s+bank|paytm\s+payments\s+bank|upi|bank\s+alert|transaction\s+alert|alerts?@)\b"""
+    )
+
+    private val EMAIL_EXCLUSION_REGEX = Regex(
+        """(?i)\b(?:e-statement|estatement|monthly\s+statement|credit\s+card\s+statement|account\s+statement|statement\s+(?:is\s+)?(?:ready|for|attached|generated)|credit\s+card\s+bill|minimum\s+amount\s+due|newsletter|unsubscribe|promotional|offer\s+valid)\b"""
+    )
 
     // Strict Noise & Scam Filter:
     // Notice: Disclaimers like "Bank never asks for OTP" or "Do not share OTP" are NOT treated as OTP prompts!
@@ -285,7 +329,7 @@ object TransactionNotificationParser {
     )
 
     private val PROMO_REGEX = Regex(
-        """(?i)\b(?:win\s+up\s+to|cashback\s+offer|flat\s+\d+%\s+off|pre[- ]approved\s+loan|apply\s+now|claim\s+your|special\s+offer|congratulations\s+you\s+won|credit\s+score|cibil\s+score|credit\s+report|instant\s+loan)\b"""
+        """(?i)\b(?:win\s+up\s+to|cashback\s+offer|flat\s+\d+%\s+off|pre[- ]approved\s+loan|apply\s+now|claim\s+your|special\s+offer|congratulations\s+you\s+won|credit\s+score|cibil\s+score|credit\s+report|instant\s+loan|\boffer\b)\b"""
     )
 
     // Financial & banking context verification
@@ -297,13 +341,13 @@ object TransactionNotificationParser {
 
     // Explicit incoming P2P / user-credit indicators (money coming IN to the user)
     private val EXPLICIT_INCOMING_P2P_REGEX = Regex(
-        """(?i)\b(?:(?:has\s+)?(?:paid|sent|transferred)\s+you|paid\s+to\s+you|you\s+received|received\s+from|received\s+(?:[₹$€£]|rs\.?|inr|usd|eur|gbp|aed|sar|sgd|aud|cad|jpy)\s*[\d,.]|money\s+received|payment\s+from)\b"""
+        """(?i)\b(?:(?:has\s+)?(?:paid|sent|transferred)\s+you|paid\s+to\s+you|you\s+received|received\s+from|received(?:\s*[:\-])?\s*(?:[₹$€£]|rs\.?|inr|usd|eur|gbp|aed|sar|sgd|aud|cad|jpy)\s*[\d,.]|money\s+received|payment\s+from)\b"""
     )
 
     // Explicit user-account debit indicators — checked FIRST so "debited ... and credited to <merchant>"
     // and credit-card spend alerts always classify as Expense.
     private val EXPLICIT_DEBIT_REGEX = Regex(
-        """(?i)(?:\b(?:debited\s+(?:from|by|with|for)|is\s+debited|has\s+been\s+debited|amt\.?\s*debited|amount\s+debited|debited|paid\s+to|paid\s+at|paid\s+(?:[₹$€£]|rs\.?|inr|usd|eur|gbp|aed|sar)|you\s+paid|you\s+sent|sent\s+to|sent\s+(?:[₹$€£]|rs\.?|inr|usd|eur|gbp|aed|sar)|payment\s+of|spent\s+on|spent\s+at|withdrawn|withdrawal|purchase\s+of|purchase\s+at|purchased|transferred\s+to(?!\s+you\b|\s+your\b)|trf\s+to)\b|upi/dr)"""
+        """(?i)(?:\b(?:debited\s+(?:from|by|with|for)|is\s+debited|has\s+been\s+debited|amt\.?\s*debited|amount\s+debited|debited|money\s+sent|paid\s+to|paid\s+at|paid(?:\s*[:\-])?\s*(?:[₹$€£]|rs\.?|inr|usd|eur|gbp|aed|sar)|you\s+paid|you\s+sent|sent\s+to|sent(?:\s*[:\-])?\s*(?:[₹$€£]|rs\.?|inr|usd|eur|gbp|aed|sar)|payment\s+of|spent\s+on|spent\s+at|withdrawn|withdrawal|purchase\s+of|purchase\s+at|purchased|transferred\s+to(?!\s+you\b|\s+your\b)|trf\s+to)\b|upi/dr)"""
     )
 
     // Explicit user-account credit indicators — excludes generic "credited to <merchant>" and "credit card"
@@ -373,6 +417,24 @@ object TransactionNotificationParser {
         val combinedText = "$title $fullBody".trim()
 
         if (combinedText.isBlank()) return null
+
+        // Enforce strict WhatsApp Pay gating so normal WhatsApp chats are always rejected
+        if (packageName == "com.whatsapp") {
+            val isWhatsAppPay = title.contains("whatsapp pay", ignoreCase = true) ||
+                combinedText.contains("whatsapp pay", ignoreCase = true) ||
+                combinedText.contains("via whatsapp payment", ignoreCase = true)
+            if (!isWhatsAppPay) return null
+        }
+
+        // Enforce strict Bank/UPI Email gating for Gmail/Outlook/Yahoo/Samsung Email/ProtonMail
+        if (isEmailPackage(packageName)) {
+            if (!EMAIL_BANK_SENDER_REGEX.containsMatchIn(combinedText)) {
+                return null
+            }
+            if (EMAIL_EXCLUSION_REGEX.containsMatchIn(combinedText)) {
+                return null
+            }
+        }
 
         // 1. Noise, scam, OTP, failure, promo, and financial context filtering
         if (OTP_PROMPT_REGEX.containsMatchIn(combinedText)) {

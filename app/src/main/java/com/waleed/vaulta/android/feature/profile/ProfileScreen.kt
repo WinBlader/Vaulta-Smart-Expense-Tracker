@@ -220,7 +220,7 @@ fun ProfileScreen(
                     Spacer(modifier = Modifier.height(14.dp))
 
                     ExpenseTextView(
-                        text = "Vaulta can automatically detect and log your income and expenses when you receive bank & payment SMS text messages (via Google Messages or your default SMS app).",
+                        text = "Vaulta can automatically detect and log your income and expenses when you receive SMS, UPI app, bank app, or bank transaction email notifications.",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurface,
                         lineHeight = 18.sp
@@ -238,14 +238,14 @@ fun ProfileScreen(
                     ) {
                         Column {
                             ExpenseTextView(
-                                text = "🔒 100% On-Device & Private (SMS Only):",
+                                text = "🔒 100% On-Device & Private:",
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Zinc
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             ExpenseTextView(
-                                text = "• Strictly SMS Only: Parses only incoming SMS text alerts from Google Messages or your default SMS app. Chat apps (WhatsApp, Telegram, Instagram, Discord, etc.) are never read.\n• 100% Local & Private: Raw SMS text is analyzed strictly in memory and is never saved, logged, or uploaded.\n• Noise & Scam Elimination: OTPs, security verification codes, ending balances, and personal chat texts are completely ignored.\n• Verified Bank Alerts: Supports standard Indian bank SMS formats (HDFC, ICICI, SBI, Axis, Kotak, etc.) and global payment SMS.",
+                                text = "• Payment & Transaction Alerts Only: Reads recognized SMS apps, Indian UPI/bank apps, and verified bank transaction email alerts (e.g., Gmail/Outlook). Personal chats and newsletters are ignored.\n• 100% Local & Private: Raw notification text is analyzed strictly in memory and is never saved, logged, or uploaded.\n• Noise & Scam Elimination: OTPs, e-statements, payment requests, ending balances, and personal messages are completely ignored.\n• Verified Bank Alerts: Supports standard Indian bank & UPI formats (HDFC, ICICI, SBI, Axis, Kotak, J&K Bank, GPay, PhonePe, Paytm, etc.), including sub-₹500 alerts.",
                                 fontSize = 13.sp,
                                 color = LightGrey,
                                 lineHeight = 18.sp
@@ -1034,7 +1034,7 @@ fun ProfileScreen(
                             }
                             Spacer(modifier = Modifier.height(4.dp))
                             ExpenseTextView(
-                                text = "Automatically log income & expenses from bank & payment SMS text alerts",
+                                text = "Automatically log income & expenses from SMS, UPI apps, banking apps, and bank transaction email alerts",
                                 fontSize = 14.sp,
                                 color = LightGrey,
                                 lineHeight = 20.sp
@@ -1054,6 +1054,14 @@ fun ProfileScreen(
                             )
                         )
                     }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    ExpenseTextView(
+                        text = "Tip: Keep notifications enabled for your UPI apps (GPay, PhonePe, Paytm) and Email app (Gmail) so small transactions (₹500 & under) log automatically even when banks skip SMS alerts.",
+                        fontSize = 12.sp,
+                        color = LightGrey.copy(alpha = 0.85f),
+                        lineHeight = 17.sp
+                    )
 
                     if (isAutoDetectEnabled) {
                         Spacer(modifier = Modifier.height(14.dp))

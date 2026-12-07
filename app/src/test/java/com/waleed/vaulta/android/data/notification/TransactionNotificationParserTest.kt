@@ -814,4 +814,101 @@ class TransactionNotificationParserTest {
         assertEquals("Expense", bankFallback!!.type)
         assertEquals("Bank Debit", bankFallback.title)
     }
+
+    // ============================================================
+    // 11. Sub-₹500 UPI, Bank Email & Cross-Channel Dedup Tests (v1.5.16)
+    // ============================================================
+
+    @Test
+    fun testSub500UpiNotificationsWithoutAccountNumber() {
+        val metro = TransactionNotificationParser.parse(
+            packageName = "com.google.android.apps.nbu.paisa.user",
+            title = "Google Pay",
+            text = "Paid ₹85 to Metro Station"
+        )
+        assertNotNull(metro)
+        assertEquals("Expense", metro!!.type)
+        assertEquals(85.0, metro.amount, 0.01)
+        assertTrue(metro.title.contains("Metro Station", ignoreCase = true))
+
+        val chai = TransactionNotificationParser.parse(
+            packageName = "com.phonepe.app",
+            title = "PhonePe",
+            text = "Paid ₹120 to Chai Point"
+        )
+        assertNotNull(chai)
+        assertEquals("Expense", chai!!.type)
+        assertEquals(120.0, chai.amount, 0.01)
+
+        val moneySent = TransactionNotificationParser.parse(
+            packageName = "net.one97.paytm",
+            title = "Paytm",
+            text = "Money sent: ₹80"
+        )
+        assertNotNull(moneySent)
+        assertEquals("Expense", moneySent!!.type)
+        assertEquals(80.0, moneySent.amount, 0.01)
+
+        val smallCredit = TransactionNotificationParser.parse(
+            packageName = "com.google.android.apps.nbu.paisa.user",
+            title = "Google Pay",
+            text = "Received ₹150 from Asra"
+        )
+        assertNotNull(smallCredit)
+        assertEquals("Income", smallCredit!!.type)
+        assertEquals(150.0, smallCredit.amount, 0.01)
+    }
+
+    @Test
+    fun testBankTransactionEmailNotificationIsParsed() {
+        val iciciEmail = TransactionNotificationParser.parse(
+            packageName = "com.google.android.gm",
+            title = "ICICI Bank",
+            text = "Dear Customer, your ICICI Bank Account XX123 is debited with INR 240.00 on 07-Jan-27 towards UPI/swiggy@icici"
+        )
+        assertNotNull(iciciEmail)
+        assertEquals("Expense", iciciEmail!!.type)
+        assertEquals(240.0, iciciEmail.amount, 0.01)
+        assertEquals("Food", iciciEmail.category)
+        assertTrue(iciciEmail.title.contains("swiggy", ignoreCase = true))
+    }
+
+    @Test
+    fun testBankEStatementPromoAndPersonalEmailsAreIgnored() {
+        // Monthly e-statement email from bank must be ignored
+        assertNull(
+            TransactionNotificationParser.parse(
+                packageName = "com.google.android.gm",
+                title = "ICICI Bank",
+                text = "Your Monthly e-Statement for INR 12,450.00 is ready"
+            )
+        )
+        // Personal non-bank email mentioning currency must be ignored
+        assertNull(
+            TransactionNotificationParser.parse(
+                packageName = "com.microsoft.office.outlook",
+                title = "Alex",
+                text = "Hey, paid ₹250 for lunch earlier"
+            )
+        )
+    }
+
+    @Test
+    fun testCrossChannel3MinuteBucketAndRefExtraction() {
+        val bucket1Time = 180_000L * 1000L + 10_000L
+        val sameBucketLater = bucket1Time + 45_000L
+        val nextBucketTime = bucket1Time + 200_000L // > 3 minutes later
+
+        val gpayKey = NotificationReplayGuard.buildCrossChannelKey(250.0, "Expense", bucket1Time)
+        val emailKey = NotificationReplayGuard.buildCrossChannelKey(250.0, "Expense", sameBucketLater)
+        val nextBucketKey = NotificationReplayGuard.buildCrossChannelKey(250.0, "Expense", nextBucketTime)
+
+        assertEquals(gpayKey, emailKey)
+        assertFalse(gpayKey == nextBucketKey)
+
+        val ref1 = NotificationReplayGuard.extractTransactionRefId("Debited INR 250 Ref No 928374651")
+        val ref2 = NotificationReplayGuard.extractTransactionRefId("Debited INR 250 UTR 112233445")
+        assertEquals("928374651", ref1)
+        assertEquals("112233445", ref2)
+    }
 }

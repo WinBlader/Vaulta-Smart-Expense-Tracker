@@ -68,7 +68,12 @@ class VaultaNotificationListenerService : NotificationListenerService() {
         var isServiceConnected: Boolean = false
     }
 
-    private fun isFingerprintProcessedAndRecord(fingerprint: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+    private fun isFingerprintProcessedAndRecord(
+        fingerprint: String,
+        crossChannelKey: String,
+        refId: String?,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
         synchronized(dedupLock) {
             val prefs = applicationContext.getSharedPreferences(PREFS_DEDUP, Context.MODE_PRIVATE)
             val allEntries = prefs.all
@@ -79,6 +84,9 @@ class VaultaNotificationListenerService : NotificationListenerService() {
                 val ts = value as? Long ?: continue
                 if (nowMs - ts > NotificationReplayGuard.DEDUP_RETENTION_MS) {
                     editor.remove(key)
+                    if (key.startsWith("cc_")) {
+                        editor.remove("ccref_$key")
+                    }
                     hasPruning = true
                 }
             }
@@ -91,7 +99,28 @@ class VaultaNotificationListenerService : NotificationListenerService() {
                 }
             }
 
-            editor.putLong(fingerprint, nowMs).apply()
+            // Cross-channel 3-minute bucket check (e.g. GPay alert + ICICI Bank Email alert for same ₹250 txn)
+            val refStorageKey = "ccref_$crossChannelKey"
+            val crossRecordedAt = prefs.getLong(crossChannelKey, 0L)
+            if (crossRecordedAt > 0L && (nowMs - crossRecordedAt) <= 180_000L) {
+                val existingRef = prefs.getString(refStorageKey, null)
+                // Only treat as a separate payment if BOTH notifications carry explicit, DIFFERENT UTR/Ref IDs
+                val isDistinctUtrPayment = !refId.isNullOrBlank() && !existingRef.isNullOrBlank() && refId != existingRef
+                if (!isDistinctUtrPayment) {
+                    if (existingRef.isNullOrBlank() && !refId.isNullOrBlank()) {
+                        editor.putString(refStorageKey, refId)
+                    }
+                    editor.putLong(fingerprint, nowMs).apply()
+                    return true
+                }
+            }
+
+            editor.putLong(fingerprint, nowMs)
+            editor.putLong(crossChannelKey, nowMs)
+            if (!refId.isNullOrBlank()) {
+                editor.putString(refStorageKey, refId)
+            }
+            editor.apply()
             return false
         }
     }
@@ -245,7 +274,7 @@ class VaultaNotificationListenerService : NotificationListenerService() {
                     return@launch
                 }
 
-                // Persisted deduplication across service restarts and app launches
+                // Persisted deduplication across service restarts, app launches, and cross-channel (SMS/UPI/Email) alerts
                 val rawContent = "$title|$text|${bigText ?: ""}|${textLines ?: ""}"
                 val fingerprint = NotificationReplayGuard.buildFingerprint(
                     packageName = sbn.packageName,
@@ -255,8 +284,14 @@ class VaultaNotificationListenerService : NotificationListenerService() {
                     rawContent = rawContent,
                     sbnKey = sbn.key ?: ""
                 )
-                if (isFingerprintProcessedAndRecord(fingerprint, System.currentTimeMillis())) {
-                    Log.d(TAG, "Persisted duplicate notification suppressed: $fingerprint")
+                val crossChannelKey = NotificationReplayGuard.buildCrossChannelKey(
+                    normalizedAmount = parsed.amount,
+                    type = parsed.type,
+                    postTime = postedAt
+                )
+                val refId = NotificationReplayGuard.extractTransactionRefId(rawContent)
+                if (isFingerprintProcessedAndRecord(fingerprint, crossChannelKey, refId, System.currentTimeMillis())) {
+                    Log.d(TAG, "Persisted/cross-channel duplicate notification suppressed: $fingerprint ($crossChannelKey)")
                     return@launch
                 }
 
