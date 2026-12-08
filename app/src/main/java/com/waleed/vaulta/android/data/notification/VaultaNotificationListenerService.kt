@@ -35,6 +35,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -60,68 +63,33 @@ class VaultaNotificationListenerService : NotificationListenerService() {
         const val CHANNEL_ID = "vaulta_autodetect_channel"
         const val CHANNEL_NAME = "Vaulta Auto-Detect"
         const val CHANNEL_DESC = "Confirms transactions automatically logged from bank and payment alerts"
-        private const val PREFS_DEDUP = "vaulta_notification_dedup_prefs"
-        private val dedupLock = Any()
+        private const val PREFS_DEDUP = "auto_txn_dedup_history"
+        private val processingMutex = Mutex()
         private var notificationCounter = 2000
 
         @Volatile
         var isServiceConnected: Boolean = false
     }
 
-    private fun isFingerprintProcessedAndRecord(
-        fingerprint: String,
-        crossChannelKey: String,
-        refId: String?,
-        nowMs: Long = System.currentTimeMillis()
-    ): Boolean {
-        synchronized(dedupLock) {
-            val prefs = applicationContext.getSharedPreferences(PREFS_DEDUP, Context.MODE_PRIVATE)
-            val allEntries = prefs.all
+    private fun buildDedupTracker(): AutoTransactionDedupTracker {
+        val prefs = applicationContext.getSharedPreferences(PREFS_DEDUP, Context.MODE_PRIVATE)
+        val map = ConcurrentHashMap<String, Long>()
+        for ((key, value) in prefs.all) {
+            if (value is Long && !key.startsWith("room_auto_")) {
+                map[key] = value
+            }
+        }
+        return AutoTransactionDedupTracker(store = map) { updated ->
             val editor = prefs.edit()
-            var hasPruning = false
-
-            for ((key, value) in allEntries) {
-                val ts = value as? Long ?: continue
-                if (nowMs - ts > NotificationReplayGuard.DEDUP_RETENTION_MS) {
-                    editor.remove(key)
-                    if (key.startsWith("cc_")) {
-                        editor.remove("ccref_$key")
-                    }
-                    hasPruning = true
+            for ((existingKey, _) in prefs.all) {
+                if (!existingKey.startsWith("room_auto_") && !updated.containsKey(existingKey)) {
+                    editor.remove(existingKey)
                 }
             }
-
-            if (prefs.contains(fingerprint)) {
-                val recordedAt = prefs.getLong(fingerprint, 0L)
-                if (nowMs - recordedAt <= NotificationReplayGuard.DEDUP_RETENTION_MS) {
-                    if (hasPruning) editor.apply()
-                    return true
-                }
-            }
-
-            // Cross-channel 3-minute bucket check (e.g. GPay alert + ICICI Bank Email alert for same ₹250 txn)
-            val refStorageKey = "ccref_$crossChannelKey"
-            val crossRecordedAt = prefs.getLong(crossChannelKey, 0L)
-            if (crossRecordedAt > 0L && (nowMs - crossRecordedAt) <= 180_000L) {
-                val existingRef = prefs.getString(refStorageKey, null)
-                // Only treat as a separate payment if BOTH notifications carry explicit, DIFFERENT UTR/Ref IDs
-                val isDistinctUtrPayment = !refId.isNullOrBlank() && !existingRef.isNullOrBlank() && refId != existingRef
-                if (!isDistinctUtrPayment) {
-                    if (existingRef.isNullOrBlank() && !refId.isNullOrBlank()) {
-                        editor.putString(refStorageKey, refId)
-                    }
-                    editor.putLong(fingerprint, nowMs).apply()
-                    return true
-                }
-            }
-
-            editor.putLong(fingerprint, nowMs)
-            editor.putLong(crossChannelKey, nowMs)
-            if (!refId.isNullOrBlank()) {
-                editor.putString(refStorageKey, refId)
+            for ((k, ts) in updated) {
+                editor.putLong(k, ts)
             }
             editor.apply()
-            return false
         }
     }
 
@@ -244,9 +212,10 @@ class VaultaNotificationListenerService : NotificationListenerService() {
             ?.filter { it.isNotBlank() }
             ?.joinToString(" ")
 
-        // Skip empty group summary notifications
+        // Skip Android group summary notifications completely (e.g. stacked Gmail/Messages/UPI summaries)
         val isGroupSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
-        if (isGroupSummary && text.isBlank() && bigText.isNullOrBlank() && textLines.isNullOrBlank()) {
+        if (isGroupSummary) {
+            Log.d(TAG, "Notification ignored: FLAG_GROUP_SUMMARY from pkg=${sbn.packageName}")
             return
         }
 
@@ -257,92 +226,107 @@ class VaultaNotificationListenerService : NotificationListenerService() {
         Log.d(TAG, "Notification received from pkg=${sbn.packageName}, titleLen=${title.length}, textLen=${text.length}, hasBigText=${bigText != null}, hasLines=${textLines != null}")
 
         serviceScope.launch {
-            try {
-                val parsed = TransactionNotificationParser.parse(
-                    packageName = sbn.packageName,
-                    title = title,
-                    text = text,
-                    bigText = bigText,
-                    subText = subText,
-                    textLines = textLines,
-                    postTime = sbn.postTime,
-                    defaultSmsPackage = defaultSmsPackage
-                )
+            processingMutex.withLock {
+                try {
+                    val parsed = TransactionNotificationParser.parse(
+                        packageName = sbn.packageName,
+                        title = title,
+                        text = text,
+                        bigText = bigText,
+                        subText = subText,
+                        textLines = textLines,
+                        postTime = sbn.postTime,
+                        defaultSmsPackage = defaultSmsPackage
+                    )
 
-                if (parsed == null) {
-                    Log.d(TAG, "Notification skipped: not recognized as completed financial transaction from pkg=${sbn.packageName}")
-                    return@launch
-                }
-
-                // Persisted deduplication across service restarts, app launches, and cross-channel (SMS/UPI/Email) alerts
-                val rawContent = "$title|$text|${bigText ?: ""}|${textLines ?: ""}"
-                val fingerprint = NotificationReplayGuard.buildFingerprint(
-                    packageName = sbn.packageName,
-                    normalizedAmount = parsed.amount,
-                    type = parsed.type,
-                    postTime = postedAt,
-                    rawContent = rawContent,
-                    sbnKey = sbn.key ?: ""
-                )
-                val crossChannelKey = NotificationReplayGuard.buildCrossChannelKey(
-                    normalizedAmount = parsed.amount,
-                    type = parsed.type,
-                    postTime = postedAt
-                )
-                val refId = NotificationReplayGuard.extractTransactionRefId(rawContent)
-                if (isFingerprintProcessedAndRecord(fingerprint, crossChannelKey, refId, System.currentTimeMillis())) {
-                    Log.d(TAG, "Persisted/cross-channel duplicate notification suppressed: $fingerprint ($crossChannelKey)")
-                    return@launch
-                }
-
-                // Deduplicate simultaneous SMS + Push alerts for the same transaction
-                val merchantKey = parsed.rawMerchant ?: parsed.title
-                if (TransactionDeduplicator.isDuplicate(parsed.amount, parsed.type, merchantKey, parsed.timestamp)) {
-                    Log.d(TAG, "Duplicate transaction suppressed: ${parsed.amount} ${parsed.type} ($merchantKey)")
-                    return@launch
-                }
-
-                // Re-verify Auto-Detect toggle state right before inserting
-                if (!NotificationAccessHelper.isAutoDetectEnabled(this@VaultaNotificationListenerService, userKey)) {
-                    Log.d(TAG, "Notification aborted: auto-detect disabled for userKey=$userKey")
-                    return@launch
-                }
-
-                // If user hasn't explicitly customized their currency yet, adopt detected currency
-                if (!CurrencyManager.hasUserSetCurrency() && parsed.currencyCode != null) {
-                    CurrencyManager.setCurrencyByCode(parsed.currencyCode)
-                }
-
-                // Clean title without raw currency code brackets or redundant "Paid You" phrases
-                var displayTitle = parsed.title.replace(Regex("""(?i)\s*\[[A-Z]{3}\]"""), "").trim()
-                displayTitle = displayTitle
-                    .replace(Regex("""(?i)\s+(?:has\s+)?(?:paid|sent|transferred)\s+you(?:\s+(?:[₹$€£]|Rs\.?|INR|USD|EUR|GBP|AED|SAR|SGD|AUD|CAD|JPY)?\s*[\d,.]+)?.*$"""), "")
-                    .replace(Regex("""(?i)\s+(?:has\s+)?(?:paid|sent|transferred)\s+you.*$"""), "")
-                    .trim()
-                if (displayTitle.isBlank()) {
-                    displayTitle = if (parsed.type == "Income") "Income" else "Expense"
-                }
-
-                val expense = ExpenseEntity(
-                    id = null,
-                    title = displayTitle,
-                    amount = parsed.amount,
-                    date = Utils.formatDateToHumanReadableForm(parsed.timestamp),
-                    type = parsed.type,
-                    userId = userKey
-                )
-
-                val inserted = expenseRepository.insertExpense(expense)
-                Log.d(TAG, "Transaction auto-logged to DB: success=$inserted, amount=${parsed.amount}, type=${parsed.type}, userKey=$userKey, title=$displayTitle")
-
-                if (inserted) {
-                    postConfirmationNotification(parsed)
-                    if (userKey != "guest" && userKey.isNotBlank()) {
-                        CloudSyncWorker.enqueue(applicationContext)
+                    if (parsed == null) {
+                        Log.d(TAG, "Notification skipped: not recognized as completed financial transaction from pkg=${sbn.packageName}")
+                        return@withLock
                     }
+
+                    // Layer 1: Serialized cross-channel deduplication (UTR 24h + 5-min exact type/amount window + exact fingerprint)
+                    val rawContent = "$title|$text|${bigText ?: ""}|${textLines ?: ""}"
+                    val fingerprint = NotificationReplayGuard.buildFingerprint(
+                        packageName = sbn.packageName,
+                        normalizedAmount = parsed.amount,
+                        type = parsed.type,
+                        postTime = postedAt,
+                        rawContent = rawContent,
+                        sbnKey = sbn.key ?: ""
+                    )
+                    val refId = NotificationReplayGuard.extractTransactionRefId(rawContent)
+                    val eventNowMs = System.currentTimeMillis()
+                    val dedupTracker = buildDedupTracker()
+
+                    if (dedupTracker.isDuplicate(
+                            amount = parsed.amount,
+                            type = parsed.type,
+                            utr = refId,
+                            exactFingerprint = fingerprint,
+                            nowMs = eventNowMs
+                        )
+                    ) {
+                        Log.d(TAG, "Cross-channel/5-min duplicate suppressed: ${parsed.type} ${parsed.amount} ref=$refId")
+                        return@withLock
+                    }
+
+                    // In-memory 25s rapid burst guard
+                    val merchantKey = parsed.rawMerchant ?: parsed.title
+                    if (TransactionDeduplicator.isDuplicate(parsed.amount, parsed.type, merchantKey, parsed.timestamp)) {
+                        Log.d(TAG, "Duplicate transaction suppressed: ${parsed.amount} ${parsed.type} ($merchantKey)")
+                        return@withLock
+                    }
+
+                    // Re-verify Auto-Detect toggle state right before inserting
+                    if (!NotificationAccessHelper.isAutoDetectEnabled(this@VaultaNotificationListenerService, userKey)) {
+                        Log.d(TAG, "Notification aborted: auto-detect disabled for userKey=$userKey")
+                        return@withLock
+                    }
+
+                    // If user hasn't explicitly customized their currency yet, adopt detected currency
+                    if (!CurrencyManager.hasUserSetCurrency() && parsed.currencyCode != null) {
+                        CurrencyManager.setCurrencyByCode(parsed.currencyCode)
+                    }
+
+                    // Clean title without raw currency code brackets or redundant "Paid You" phrases
+                    var displayTitle = parsed.title.replace(Regex("""(?i)\s*\[[A-Z]{3}\]"""), "").trim()
+                    displayTitle = displayTitle
+                        .replace(Regex("""(?i)\s+(?:has\s+)?(?:paid|sent|transferred)\s+you(?:\s+(?:[₹$€£]|Rs\.?|INR|USD|EUR|GBP|AED|SAR|SGD|AUD|CAD|JPY)?\s*[\d,.]+)?.*$"""), "")
+                        .replace(Regex("""(?i)\s+(?:has\s+)?(?:paid|sent|transferred)\s+you.*$"""), "")
+                        .trim()
+                    if (displayTitle.isBlank()) {
+                        displayTitle = if (parsed.type == "Income") "Income" else "Expense"
+                    }
+
+                    val expense = ExpenseEntity(
+                        id = null,
+                        title = displayTitle,
+                        amount = parsed.amount,
+                        date = Utils.formatDateToHumanReadableForm(parsed.timestamp),
+                        type = parsed.type,
+                        userId = userKey
+                    )
+
+                    // Layer 2: Secondary RoomDB 5-minute duplicate safety check inside insertAutoDetectedExpense
+                    val inserted = expenseRepository.insertAutoDetectedExpense(expense, eventNowMs)
+                    Log.d(TAG, "Transaction auto-logged to DB: success=$inserted, amount=${parsed.amount}, type=${parsed.type}, userKey=$userKey, title=$displayTitle")
+
+                    if (inserted) {
+                        dedupTracker.recordLoggedTransaction(
+                            amount = parsed.amount,
+                            type = parsed.type,
+                            utr = refId,
+                            exactFingerprint = fingerprint,
+                            nowMs = eventNowMs
+                        )
+                        postConfirmationNotification(parsed)
+                        if (userKey != "guest" && userKey.isNotBlank()) {
+                            CloudSyncWorker.enqueue(applicationContext)
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error processing notification in listener service", e)
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error processing notification in listener service", e)
             }
         }
     }

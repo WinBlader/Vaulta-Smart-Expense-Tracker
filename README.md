@@ -55,7 +55,7 @@
 
 ### 3. ⚡ On-Device Smart UPI, Bank & Email Alert Auto-Detection
 - **Opt-In Multi-Channel Alert Parsing:** Uses Android's `NotificationListenerService` (with zero `READ_SMS`, `RECEIVE_SMS`, or `GET_ACCOUNTS` permissions) when enabled by the user to capture both micro-transactions (`₹1`–`₹500`) and standard payments across **UPI apps** (Google Pay, PhonePe, Paytm, BHIM, CRED, Amazon Pay, WhatsApp Pay), **banking apps** (iMobile Pay, YONO, Axis, HDFC, Kotak, J&K Bank), **system SMS apps**, and **verified bank transaction email alerts** (Gmail, Outlook, Yahoo, Samsung Email, ProtonMail)—including dual-keyword debits (`"debited ... and credited to merchant"`) and credit card spends.
-- **Cross-Channel Deduplication & Noise Filtering:** Suppresses duplicate logs when SMS, UPI push, and bank email alerts arrive for the same transaction within a 3-minute window (while preserving distinct payments with different UTR/Ref IDs), and strictly ignores personal chats/emails, OTPs, e-statements, payment requests, bill reminders, failed alerts, and promotional spam.
+- **Cross-Channel Deduplication & Noise Filtering (v1.5.17):** Uses serialized `Mutex`-guarded notification processing, `FLAG_GROUP_SUMMARY` filtering, 24-hour UTR/reference matching, a rolling 5-minute amount+type channel-agnostic cache, and a secondary 5-minute RoomDB duplicate safety guard to prevent duplicate logs across SMS, UPI push, and bank email alerts (while strictly ignoring personal chats/emails, OTPs, e-statements, payment requests, bill reminders, failed alerts, and promotional spam).
 - **Private On-Device Processing:** Raw notification content is parsed locally in memory and is never saved or uploaded.
 
 ### 4. 📊 Analytics, Monthly Budgets & Money Recap

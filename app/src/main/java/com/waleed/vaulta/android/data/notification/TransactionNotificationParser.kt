@@ -10,12 +10,32 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object NotificationReplayGuard {
     const val MAX_NOTIFICATION_AGE_MS: Long = 120_000L // 2 minutes
+    const val CROSS_CHANNEL_WINDOW_MS: Long = 300_000L // 5 minutes
     const val DEDUP_RETENTION_MS: Long = 24L * 60L * 60L * 1000L // 24 hours
 
     fun isFreshNotification(postTime: Long, nowMs: Long = System.currentTimeMillis()): Boolean {
         if (postTime <= 0L) return false
         val ageMs = nowMs - postTime
         return ageMs <= MAX_NOTIFICATION_AGE_MS
+    }
+
+    fun normalizeTypeForDedup(type: String): String {
+        return when {
+            type.equals("Income", ignoreCase = true) || type.equals("INCOME", ignoreCase = true) -> "INCOME"
+            type.equals("Expense", ignoreCase = true) || type.equals("EXPENSE", ignoreCase = true) -> "EXPENSE"
+            else -> type.trim().uppercase(Locale.US)
+        }
+    }
+
+    fun buildAmountTypeKey(type: String, normalizedAmount: Double): String {
+        val normType = normalizeTypeForDedup(type)
+        val amtStr = String.format(Locale.US, "%.2f", normalizedAmount)
+        return "${normType}_$amtStr"
+    }
+
+    fun buildUtrKey(type: String, utr: String): String {
+        val normType = normalizeTypeForDedup(type)
+        return "utr_${normType}_${utr.trim().uppercase(Locale.US)}"
     }
 
     fun buildFingerprint(
@@ -29,13 +49,13 @@ object NotificationReplayGuard {
         val minuteBucket = postTime / 60_000L
         val amtStr = String.format(Locale.US, "%.2f", normalizedAmount)
         val contentHash = sha256Hex(rawContent.trim())
-        val rawFingerprint = "${packageName.trim()}|$amtStr|${type.trim().uppercase(Locale.US)}|$minuteBucket|$contentHash|${sbnKey.trim()}"
-        return sha256Hex(rawFingerprint)
+        val rawFingerprint = "${packageName.trim()}|$amtStr|${normalizeTypeForDedup(type)}|$minuteBucket|$contentHash|${sbnKey.trim()}"
+        return "fp_${sha256Hex(rawFingerprint)}"
     }
 
     /**
      * Cross-channel 3-minute transaction bucket key (`type + roundedAmount + 3-minute bucket`)
-     * to prevent double-logging when both a UPI/SMS push and a Bank Email alert arrive for the same payment.
+     * preserved for backwards compatibility with callers/tests.
      */
     fun buildCrossChannelKey(
         normalizedAmount: Double,
@@ -44,22 +64,106 @@ object NotificationReplayGuard {
     ): String {
         val bucket3Min = postTime / 180_000L
         val roundedAmt = kotlin.math.round(normalizedAmount)
-        val raw = "${type.trim().uppercase(Locale.US)}|$roundedAmt|$bucket3Min"
+        val raw = "${normalizeTypeForDedup(type)}|$roundedAmt|$bucket3Min"
         return "cc_${sha256Hex(raw)}"
     }
 
     /**
-     * Extracts an explicit UTR / RRN / Reference / Transaction ID if present,
-     * allowing two distinct same-amount payments within 3 minutes when their ref IDs differ.
+     * Extracts an explicit UTR / RRN / Reference / Transaction ID or 9–16 digit UPI/IMPS/NEFT rail reference.
      */
     fun extractTransactionRefId(rawContent: String): String? {
-        val refRegex = Regex("""(?i)\b(?:utr|rrn|ref(?:\s*no\.?)?|txn(?:\s*id)?)\s*[:#/\-]?\s*([A-Za-z0-9]{6,22})\b""")
-        return refRegex.find(rawContent)?.groupValues?.getOrNull(1)?.trim()?.uppercase(Locale.US)
+        val explicitRefRegex = Regex("""(?i)\b(?:utr|rrn|ref(?:\s*no\.?)?|txn(?:\s*id)?)\s*[:#/\-]?\s*([A-Za-z0-9]{6,22})\b""")
+        explicitRefRegex.find(rawContent)?.groupValues?.getOrNull(1)?.trim()?.uppercase(Locale.US)?.let {
+            return it
+        }
+        val railRefRegex = Regex("""(?i)\b(?:upi|imps|neft)(?:/[A-Za-z0-9]{1,8})?/(\d{9,16})\b""")
+        return railRefRegex.find(rawContent)?.groupValues?.getOrNull(1)?.trim()?.uppercase(Locale.US)
     }
 
     private fun sha256Hex(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
+    }
+}
+
+/**
+ * Pure-Kotlin channel-agnostic deduplication engine shared by [VaultaNotificationListenerService]
+ * (backed by Android SharedPreferences `"auto_txn_dedup_history"`) and JVM unit tests.
+ */
+class AutoTransactionDedupTracker(
+    private val store: MutableMap<String, Long> = ConcurrentHashMap(),
+    private val onPersist: ((allEntries: Map<String, Long>) -> Unit)? = null
+) {
+    private val lock = Any()
+
+    fun isDuplicate(
+        amount: Double,
+        type: String,
+        utr: String? = null,
+        exactFingerprint: String? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        synchronized(lock) {
+            pruneExpiredLocked(nowMs)
+
+            if (!exactFingerprint.isNullOrBlank()) {
+                val fpTs = store[exactFingerprint]
+                if (fpTs != null && (nowMs - fpTs) <= NotificationReplayGuard.DEDUP_RETENTION_MS) {
+                    return true
+                }
+            }
+
+            if (!utr.isNullOrBlank()) {
+                val utrKey = NotificationReplayGuard.buildUtrKey(type, utr)
+                val utrTs = store[utrKey]
+                if (utrTs != null && (nowMs - utrTs) <= NotificationReplayGuard.DEDUP_RETENTION_MS) {
+                    return true
+                }
+            }
+
+            val normType = NotificationReplayGuard.normalizeTypeForDedup(type)
+            val prefix = "${normType}_"
+            for ((key, ts) in store) {
+                if (!key.startsWith(prefix)) continue
+                val storedAmount = key.removePrefix(prefix).toDoubleOrNull() ?: continue
+                if (kotlin.math.abs(storedAmount - amount) < 0.01 &&
+                    (nowMs - ts) in 0L..NotificationReplayGuard.CROSS_CHANNEL_WINDOW_MS
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+    }
+
+    fun recordLoggedTransaction(
+        amount: Double,
+        type: String,
+        utr: String? = null,
+        exactFingerprint: String? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        synchronized(lock) {
+            pruneExpiredLocked(nowMs)
+            store[NotificationReplayGuard.buildAmountTypeKey(type, amount)] = nowMs
+            if (!utr.isNullOrBlank()) {
+                store[NotificationReplayGuard.buildUtrKey(type, utr)] = nowMs
+            }
+            if (!exactFingerprint.isNullOrBlank()) {
+                store[exactFingerprint] = nowMs
+            }
+            onPersist?.invoke(store.toMap())
+        }
+    }
+
+    private fun pruneExpiredLocked(nowMs: Long) {
+        val iterator = store.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if ((nowMs - entry.value) > NotificationReplayGuard.DEDUP_RETENTION_MS) {
+                iterator.remove()
+            }
+        }
     }
 }
 

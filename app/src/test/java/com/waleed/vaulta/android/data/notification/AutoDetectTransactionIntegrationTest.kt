@@ -17,6 +17,7 @@ class AutoDetectTransactionIntegrationTest {
 
     class FakeExpenseRepository : ExpenseRepository {
         private val listFlow = MutableStateFlow<List<ExpenseEntity>>(emptyList())
+        private val autoLoggedTimestamps = mutableMapOf<String, Long>()
 
         override fun getAllExpenses(): Flow<List<ExpenseEntity>> = listFlow
         override fun getTopExpenses(): Flow<List<ExpenseEntity>> = listFlow
@@ -24,6 +25,21 @@ class AutoDetectTransactionIntegrationTest {
         override fun getTopCreditOwe(): Flow<List<ExpenseEntity>> = listFlow
         override fun getAllExpenseByDate(type: String): Flow<List<ExpenseSummary>> = MutableStateFlow(emptyList())
         override fun getCreditOweExpenseByDate(): Flow<List<ExpenseSummary>> = MutableStateFlow(emptyList())
+
+        override suspend fun insertAutoDetectedExpense(expense: ExpenseEntity, eventTimestampMs: Long): Boolean {
+            val existing = listFlow.value.any { row ->
+                row.date == expense.date &&
+                    row.type.equals(expense.type, ignoreCase = true) &&
+                    kotlin.math.abs(row.amount - expense.amount) < 0.01 &&
+                    (eventTimestampMs - (autoLoggedTimestamps[row.uuid] ?: -1L)) in 0L..300_000L
+            }
+            if (existing) return false
+            val current = listFlow.value.toMutableList()
+            current.add(0, expense.copy(id = current.size + 1))
+            autoLoggedTimestamps[expense.uuid] = eventTimestampMs
+            listFlow.value = current
+            return true
+        }
 
         override suspend fun insertExpense(expense: ExpenseEntity): Boolean {
             val current = listFlow.value.toMutableList()
@@ -263,5 +279,34 @@ class AutoDetectTransactionIntegrationTest {
         assertEquals("Income", p5!!.type)
         assertEquals(300.0, p5.amount, 0.01)
         assertEquals("Received from abc@ybl", p5.title)
+    }
+
+    @Test
+    fun testRoomDbSecondaryDuplicateGuardSuppresses5MinDuplicateAndAllowsAfter10Min() = runBlocking {
+        val repo = FakeExpenseRepository()
+        val t0 = 1_700_000_000_000L
+        val dateStr = Utils.formatDateToHumanReadableForm(t0)
+
+        val firstInsert = repo.insertAutoDetectedExpense(
+            ExpenseEntity(title = "Received from AJAZ Ahmad", amount = 295.0, date = dateStr, type = "Income", userId = "u1"),
+            eventTimestampMs = t0
+        )
+        assertTrue(firstInsert)
+
+        // 15 seconds later: even if service restarted without memory state, RoomDB 5-minute guard blocks duplicate
+        val duplicateInsert = repo.insertAutoDetectedExpense(
+            ExpenseEntity(title = "Received via HDFC Bank", amount = 295.0, date = dateStr, type = "Income", userId = "u1"),
+            eventTimestampMs = t0 + 15_000L
+        )
+        assertEquals(false, duplicateInsert)
+        assertEquals(1, repo.getAllExpenses().first().size)
+
+        // 10 minutes later: separate real +295.00 credit is allowed
+        val secondPaymentInsert = repo.insertAutoDetectedExpense(
+            ExpenseEntity(title = "Received from AJAZ Ahmad", amount = 295.0, date = dateStr, type = "Income", userId = "u1"),
+            eventTimestampMs = t0 + 600_000L
+        )
+        assertTrue(secondPaymentInsert)
+        assertEquals(2, repo.getAllExpenses().first().size)
     }
 }

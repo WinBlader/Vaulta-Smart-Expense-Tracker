@@ -908,7 +908,105 @@ class TransactionNotificationParserTest {
 
         val ref1 = NotificationReplayGuard.extractTransactionRefId("Debited INR 250 Ref No 928374651")
         val ref2 = NotificationReplayGuard.extractTransactionRefId("Debited INR 250 UTR 112233445")
+        val ref3 = NotificationReplayGuard.extractTransactionRefId("UPI/123456789012/AJAZ")
         assertEquals("928374651", ref1)
         assertEquals("112233445", ref2)
+        assertEquals("123456789012", ref3)
+    }
+
+    // ============================================================
+    // 12. Three-Layer Cross-Channel Deduplication Tests (v1.5.17)
+    // ============================================================
+
+    @Test
+    fun testCrossChannelGpayThenSmsOrGmailWithin5MinutesLogsOnlyOnce() {
+        val tracker = AutoTransactionDedupTracker()
+        val t0 = 1_700_000_000_000L
+
+        // 1. GPay credit notification: "AJAZ Ahmad paid you ₹295"
+        val gpayParsed = TransactionNotificationParser.parse(
+            packageName = "com.google.android.apps.nbu.paisa.user",
+            title = "Google Pay",
+            text = "AJAZ Ahmad paid you ₹295",
+            postTime = t0
+        )
+        assertNotNull(gpayParsed)
+        assertEquals("Income", gpayParsed!!.type)
+        assertEquals(295.0, gpayParsed.amount, 0.01)
+
+        assertFalse(tracker.isDuplicate(gpayParsed.amount, gpayParsed.type, utr = null, nowMs = t0))
+        tracker.recordLoggedTransaction(gpayParsed.amount, gpayParsed.type, utr = null, nowMs = t0)
+
+        // 2. 15 seconds later: Bank SMS / Gmail alert arrives for the exact same Rs. 295.00 credit
+        val smsTime = t0 + 15_000L
+        val smsParsed = TransactionNotificationParser.parse(
+            packageName = "com.google.android.apps.messaging",
+            title = "HDFC Bank",
+            text = "Rs. 295.00 credited to A/c XX123 on 08-Dec-26. Ref No 412345678901",
+            postTime = smsTime
+        )
+        assertNotNull(smsParsed)
+        assertEquals("Income", smsParsed!!.type)
+        assertEquals(295.0, smsParsed.amount, 0.01)
+
+        val utr = NotificationReplayGuard.extractTransactionRefId("Rs. 295.00 credited to A/c XX123 on 08-Dec-26. Ref No 412345678901")
+        assertTrue(
+            "Expected SMS/Gmail alert 15s after GPay credit to be suppressed as duplicate",
+            tracker.isDuplicate(smsParsed.amount, smsParsed.type, utr = utr, nowMs = smsTime)
+        )
+    }
+
+    @Test
+    fun testUpdatedOrRepostedNotificationWithin2SecondsLogsOnlyOnce() {
+        val tracker = AutoTransactionDedupTracker()
+        val t0 = 1_700_000_000_000L
+
+        val initial = TransactionNotificationParser.parse(
+            packageName = "com.google.android.apps.nbu.paisa.user",
+            title = "Google Pay",
+            text = "AJAZ Ahmad paid you ₹295.00",
+            postTime = t0
+        )
+        assertNotNull(initial)
+        assertFalse(tracker.isDuplicate(initial!!.amount, initial.type, nowMs = t0))
+        tracker.recordLoggedTransaction(initial.amount, initial.type, nowMs = t0)
+
+        // 2 seconds later: Android updates/expands notification
+        val t2s = t0 + 2_000L
+        val updated = TransactionNotificationParser.parse(
+            packageName = "com.google.android.apps.nbu.paisa.user",
+            title = "Google Pay",
+            text = "Received ₹295.00 from AJAZ Ahmad WANI",
+            bigText = "Money credited via UPI. Ref: 998877665544",
+            postTime = t2s
+        )
+        assertNotNull(updated)
+        assertTrue(
+            "Updated notification 2s later must be suppressed",
+            tracker.isDuplicate(updated!!.amount, updated.type, nowMs = t2s)
+        )
+    }
+
+    @Test
+    fun testDistinctSameAmountPayments10MinutesApartBothLog() {
+        val tracker = AutoTransactionDedupTracker()
+        val t0 = 1_700_000_000_000L
+
+        assertFalse(tracker.isDuplicate(295.0, "Income", utr = "111111111111", nowMs = t0))
+        tracker.recordLoggedTransaction(295.0, "Income", utr = "111111111111", nowMs = t0)
+
+        // 10 minutes (600,000 ms > 300,000 ms) later with a distinct transaction
+        val t10Min = t0 + 600_000L
+        assertFalse(
+            "Distinct +295.00 payment 10 minutes later must NOT be suppressed",
+            tracker.isDuplicate(295.0, "Income", utr = "222222222222", nowMs = t10Min)
+        )
+
+        // Same UTR even 2 hours later MUST still be suppressed across 24h UTR window
+        val t2Hours = t0 + 2 * 60 * 60 * 1000L
+        assertTrue(
+            "Duplicate alert with identical UTR within 24h must be suppressed",
+            tracker.isDuplicate(295.0, "Income", utr = "111111111111", nowMs = t2Hours)
+        )
     }
 }

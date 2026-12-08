@@ -68,6 +68,8 @@ interface ExpenseRepository {
     fun getAllExpenseByDate(type: String): Flow<List<ExpenseSummary>>
     fun getCreditOweExpenseByDate(): Flow<List<ExpenseSummary>>
     suspend fun insertExpense(expense: ExpenseEntity): Boolean
+    suspend fun insertAutoDetectedExpense(expense: ExpenseEntity, eventTimestampMs: Long = System.currentTimeMillis()): Boolean =
+        insertExpense(expense)
     suspend fun updateExpense(expense: ExpenseEntity): Boolean
     suspend fun deleteExpense(expense: ExpenseEntity): Boolean
     suspend fun syncUserTransactions()
@@ -610,6 +612,71 @@ class ExpenseRepositoryImpl @Inject constructor(
         }
     }
 
+    private val autoTxnDedupPrefs by lazy {
+        context?.getSharedPreferences("auto_txn_dedup_history", Context.MODE_PRIVATE)
+    }
+
+    private fun hasRecentAutoDetectedDuplicateLocked(
+        existingRows: List<ExpenseEntity>,
+        candidate: ExpenseEntity,
+        nowMs: Long
+    ): Boolean {
+        val windowMs = 300_000L // 5 minutes
+        val matchingRows = existingRows.filter { existing ->
+            existing.date == candidate.date &&
+                existing.type.equals(candidate.type, ignoreCase = true) &&
+                kotlin.math.abs(existing.amount - candidate.amount) < 0.01
+        }
+        if (matchingRows.isEmpty()) return false
+
+        val prefs = autoTxnDedupPrefs ?: return false
+        for (row in matchingRows) {
+            val recordedTs = prefs.getLong("room_auto_${row.uuid}", 0L)
+            if (recordedTs > 0L && (nowMs - recordedTs) in 0L..windowMs) {
+                return true
+            }
+        }
+        val typeAmountKey = com.waleed.vaulta.android.data.notification.NotificationReplayGuard
+            .buildAmountTypeKey(candidate.type, candidate.amount)
+        val recentAmountTs = prefs.getLong(typeAmountKey, 0L)
+        return recentAmountTs > 0L && (nowMs - recentAmountTs) in 0L..windowMs
+    }
+
+    override suspend fun insertAutoDetectedExpense(
+        expense: ExpenseEntity,
+        eventTimestampMs: Long
+    ): Boolean = withContext(Dispatchers.IO) {
+        repoWriteMutex.withLock {
+            try {
+                val userKey = sessionManager.getCurrentUserKey()
+                val resolvedUserId = if (expense.userId.isBlank() || expense.userId == "guest") {
+                    if (userKey.isNotBlank() && userKey != "guest") userKey else expense.userId
+                } else {
+                    expense.userId
+                }
+                val fallbackEmail = sessionManager.currentUser.value?.email ?: ""
+                val existingRows = dao.getExpensesListForUser(resolvedUserId, fallbackEmail)
+                if (hasRecentAutoDetectedDuplicateLocked(existingRows, expense, eventTimestampMs)) {
+                    Log.d("VaultaAutoDetect", "RoomDB secondary guard blocked duplicate auto-detected ${expense.type} ${expense.amount}")
+                    return@withLock false
+                }
+
+                val stableUuid = if (expense.uuid.isNotBlank()) expense.uuid else UUID.randomUUID().toString()
+                val toSave = expense.copy(
+                    userId = resolvedUserId,
+                    uuid = stableUuid,
+                    isSynced = false
+                )
+                persistAndPushExpenseLocked(toSave, resolvedUserId, userKey)
+                autoTxnDedupPrefs?.edit()?.putLong("room_auto_$stableUuid", eventTimestampMs)?.apply()
+                true
+            } catch (e: Exception) {
+                Log.e("VaultaCloudSync", "Failed inserting auto-detected expense: ${e.message}", e)
+                false
+            }
+        }
+    }
+
     override suspend fun insertExpense(expense: ExpenseEntity): Boolean = withContext(Dispatchers.IO) {
         repoWriteMutex.withLock {
             try {
@@ -637,19 +704,27 @@ class ExpenseRepositoryImpl @Inject constructor(
                     uuid = stableUuid,
                     isSynced = false
                 )
-                dao.insertExpense(toSave)
-                val updated = dao.getAllExpenseForUser(if (resolvedUserId.isNotBlank()) resolvedUserId else userKey).first()
-                budgetManager.checkBudgetAndNotify(updated)
-                recomputeAndPersistBalance(resolvedUserId)
-
-                // Immediately push to Supabase (marks isSynced = true on success or schedules retry)
-                pushTransactionToCloud(toSave)
+                persistAndPushExpenseLocked(toSave, resolvedUserId, userKey)
                 true
             } catch (e: Exception) {
                 Log.e("VaultaCloudSync", "Failed inserting expense locally: ${e.message}", e)
                 false
             }
         }
+    }
+
+    private suspend fun persistAndPushExpenseLocked(
+        toSave: ExpenseEntity,
+        resolvedUserId: String,
+        userKey: String
+    ) {
+        dao.insertExpense(toSave)
+        val updated = dao.getAllExpenseForUser(if (resolvedUserId.isNotBlank()) resolvedUserId else userKey).first()
+        budgetManager.checkBudgetAndNotify(updated)
+        recomputeAndPersistBalance(resolvedUserId)
+
+        // Immediately push to Supabase (marks isSynced = true on success or schedules retry)
+        pushTransactionToCloud(toSave)
     }
 
     override suspend fun updateExpense(expense: ExpenseEntity): Boolean = withContext(Dispatchers.IO) {
