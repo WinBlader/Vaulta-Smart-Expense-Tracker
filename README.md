@@ -82,25 +82,20 @@
 | <img src="screenshots/01_splash_screen.png" width="270" alt="Splash Screen"/> | <img src="screenshots/02_login_screen.jpg" width="270" alt="Login Screen"/> | <img src="screenshots/03_signup_screen.jpg" width="270" alt="Registration Screen"/> |
 | *Brand splash screen with animated logo.* | *Sign in via Email, Mobile, Google, or Guest Mode.* | *Create an account or start offline right away.* |
 
-| 🟢 Add Income Flow | 🔴 Add Expense Flow | 🤝 Credit & Owe Ledger |
+| 🏠 All Your Finances in One Place | 🟢 Record Every Income Source | 🔴 Log Expenses in Seconds |
 | :---: | :---: | :---: |
-| <img src="screenshots/04_add_income.jpg" width="270" alt="Add Income Screen"/> | <img src="screenshots/05_add_expense.jpg" width="270" alt="Add Expense Screen"/> | <img src="screenshots/06_credit_and_owe.jpg" width="270" alt="Credit and Owe Modal"/> |
-| *Log income sources with presets, custom titles, and notes.* | *Fast expense logging with categories, date picker, and notes.* | *Track Owed to You / You Owe entries with contact sync.* |
+| <img src="screenshots/04_home_dashboard.jpg" width="270" alt="Home Dashboard"/> | <img src="screenshots/05_add_income.jpg" width="270" alt="Add Income Screen"/> | <img src="screenshots/06_add_expense.jpg" width="270" alt="Add Expense Screen"/> |
+| *Real-time balance, income, expenses, and quick-add actions.* | *Track salary, freelance, and rental earnings cleanly.* | *Quickly record custom title, amount, date, and notes.* |
 
-| 📊 Category Spends & Budgets | 📈 Income Analytics | ⚡ Settle Credit & Splits |
+| 🤝 Track What You Lend & Borrow | 📊 Category Spends & Budgets | 🔍 Searchable History & Receipts |
 | :---: | :---: | :---: |
-| <img src="screenshots/07_spends_dashboard.jpg" width="270" alt="Spends Dashboard"/> | <img src="screenshots/08_statistics_income.jpg" width="270" alt="Income Statistics"/> | <img src="screenshots/09_statistics_credit_owe.jpg" width="270" alt="Credit and Owe Statistics"/> |
-| *Monitor monthly budget limits and category spending breakdowns.* | *Track income growth and top earning sources over time.* | *Visualize Credit/Owe obligations and settle splits in one tap.* |
+| <img src="screenshots/07_credit_and_owe.jpg" width="270" alt="Credit and Owe Modal"/> | <img src="screenshots/08_spends_dashboard.jpg" width="270" alt="Spends Dashboard"/> | <img src="screenshots/09_transactions_history.jpg" width="270" alt="Transactions History"/> |
+| *Owed to You vs You Owe with contact sync and one-tap Settle Up.* | *Track monthly limits and top spending categories.* | *Filter every entry and export PDF or PNG reports.* |
 
-| 🔍 History & PDF/PNG Receipts | ✨ Monthly & Yearly Money Recap |
-| :---: | :---: |
-| <img src="screenshots/10_transactions_history.jpg" width="270" alt="Transactions History"/> | <img src="screenshots/11_money_recap.jpg" width="270" alt="Money Recap"/> |
-| *Searchable ledger with filter controls and PDF/PNG receipts.* | *Interactive monthly & yearly finance story deck and savings rate.* |
-
-| 👤 Offline-First Guest Mode | ⚙️ Smart Alerts, Themes & Privacy |
-| :---: | :---: |
-| <img src="screenshots/12_guest_profile.jpg" width="270" alt="Guest Profile"/> | <img src="screenshots/13_profile_settings.jpg" width="270" alt="Profile Settings"/> |
-| *Use Vaulta locally with zero sign-up or sync anytime.* | *Smart UPI/SMS/Email alerts, Light/Dark/System themes, and search privacy.* |
+| ⚡ Settle Credit & Splits Fast | ✨ Monthly & Yearly Money Recap | 🔔 Auto-Log UPI, SMS & Email Alerts |
+| :---: | :---: | :---: |
+| <img src="screenshots/10_statistics_credit_owe.jpg" width="270" alt="Credit and Owe Statistics"/> | <img src="screenshots/11_money_recap.jpg" width="270" alt="Money Recap"/> | <img src="screenshots/12_smart_alerts.jpg" width="270" alt="Smart Payment Alerts"/> |
+| *View Owed to You vs You Owe curves and settle splits in one tap.* | *Your personal finance story deck and savings insights.* | *On-device detection for transactions under ₹500 — fully private.* |
 
 ---
 
