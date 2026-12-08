@@ -77,25 +77,30 @@
 
 ## 📸 Visual App Showcase
 
-| 🌟 Brand Splash Screen | 🔐 Secure Sign In | 📝 Registration (Email & Mobile) |
+| 🌟 Brand Splash Screen | 🔐 Sign In Across Devices | 📝 Instant Sign-Up & Guest Mode |
 | :---: | :---: | :---: |
-| <img src="screenshots/01_splash_screen.png" width="270" alt="Splash Screen"/> | <img src="screenshots/02_login_screen.png" width="270" alt="Login Screen"/> | <img src="screenshots/03_signup_screen.png" width="270" alt="Registration Screen"/> |
-| *Brand splash screen with animated logo.* | *Sign in via Email, Mobile, Google, or Guest Mode.* | *Email and mobile sign-up with country code selection.* |
+| <img src="screenshots/01_splash_screen.png" width="270" alt="Splash Screen"/> | <img src="screenshots/02_login_screen.jpg" width="270" alt="Login Screen"/> | <img src="screenshots/03_signup_screen.jpg" width="270" alt="Registration Screen"/> |
+| *Brand splash screen with animated logo.* | *Sign in via Email, Mobile, Google, or Guest Mode.* | *Create an account or start offline right away.* |
 
-| 🏠 Home Dashboard | 🟢 Add Income Flow | 🔴 Add Expense Flow |
+| 🟢 Add Income Flow | 🔴 Add Expense Flow | 🤝 Credit & Owe Ledger |
 | :---: | :---: | :---: |
-| <img src="screenshots/04_home_dashboard.png" width="270" alt="Home Dashboard Screen"/> | <img src="screenshots/05_add_income.png" width="270" alt="Add Income Screen"/> | <img src="screenshots/06_add_expense.png" width="270" alt="Add Expense Screen"/> |
-| *Total balance card, monthly spends overview, and recent entries.* | *Income logging with presets, custom titles, notes, and date picker.* | *Expense logging with formatted currency input and calendar dialog.* |
+| <img src="screenshots/04_add_income.jpg" width="270" alt="Add Income Screen"/> | <img src="screenshots/05_add_expense.jpg" width="270" alt="Add Expense Screen"/> | <img src="screenshots/06_credit_and_owe.jpg" width="270" alt="Credit and Owe Modal"/> |
+| *Log income sources with presets, custom titles, and notes.* | *Fast expense logging with categories, date picker, and notes.* | *Track Owed to You / You Owe entries with contact sync.* |
 
-| 📊 Spends Dashboard & Budget | 📉 Expense Statistics Curve | 📈 Income Analytics Curve |
+| 📊 Category Spends & Budgets | 📈 Income Analytics | ⚡ Settle Credit & Splits |
 | :---: | :---: | :---: |
-| <img src="screenshots/07_spends_dashboard.png" width="270" alt="Spends Dashboard"/> | <img src="screenshots/08_statistics_expenses.png" width="270" alt="Expenses Statistics"/> | <img src="screenshots/09_statistics_income.png" width="270" alt="Income Statistics"/> |
-| *Monthly budget tracking and category breakdowns.* | *Expense trend visualization and top spending entries.* | *Income trend visualization across timeframes.* |
+| <img src="screenshots/07_spends_dashboard.jpg" width="270" alt="Spends Dashboard"/> | <img src="screenshots/08_statistics_income.jpg" width="270" alt="Income Statistics"/> | <img src="screenshots/09_statistics_credit_owe.jpg" width="270" alt="Credit and Owe Statistics"/> |
+| *Monitor monthly budget limits and category spending breakdowns.* | *Track income growth and top earning sources over time.* | *Visualize Credit/Owe obligations and settle splits in one tap.* |
 
-| 👤 Account & Profile | ⚙️ Settings, Auto-Detect & Theme |
+| 🔍 History & PDF/PNG Receipts | ✨ Monthly & Yearly Money Recap |
 | :---: | :---: |
-| <img src="screenshots/10_profile_account.png" width="270" alt="Profile Account Details"/> | <img src="screenshots/11_profile_settings.png" width="270" alt="Profile Settings"/> |
-| *Account overview, transaction summary, and cloud sync status.* | *Currency switcher, auto-detect toggle, and theme preferences.* |
+| <img src="screenshots/10_transactions_history.jpg" width="270" alt="Transactions History"/> | <img src="screenshots/11_money_recap.jpg" width="270" alt="Money Recap"/> |
+| *Searchable ledger with filter controls and PDF/PNG receipts.* | *Interactive monthly & yearly finance story deck and savings rate.* |
+
+| 👤 Offline-First Guest Mode | ⚙️ Smart Alerts, Themes & Privacy |
+| :---: | :---: |
+| <img src="screenshots/12_guest_profile.jpg" width="270" alt="Guest Profile"/> | <img src="screenshots/13_profile_settings.jpg" width="270" alt="Profile Settings"/> |
+| *Use Vaulta locally with zero sign-up or sync anytime.* | *Smart UPI/SMS/Email alerts, Light/Dark/System themes, and search privacy.* |
 
 ---
 
