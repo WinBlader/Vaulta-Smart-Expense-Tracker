@@ -292,7 +292,9 @@ object MoneyRecapCalculator {
         val biggestSplurgeDate = biggestSplurge?.let { Utils.formatStringDateToMonthDayYear(it.date) } ?: "—"
 
         // Slide 4: Most Frequent Payee / Merchant
-        val byPayee = periodExpenseTx.groupBy { normalizePayeeName(it.title) }
+        val specificPayeeTx = periodExpenseTx.filterNot { isGenericOrDltPayeeTitle(it.title) }
+        val payeeAggregationSource = if (specificPayeeTx.isNotEmpty()) specificPayeeTx else periodExpenseTx
+        val byPayee = payeeAggregationSource.groupBy { normalizePayeeName(it.title) }
             .map { (payee, list) ->
                 PayeeSpendSummary(
                     payee = payee,
@@ -426,10 +428,31 @@ object MoneyRecapCalculator {
 
     fun normalizePayeeName(rawTitle: String): String {
         var cleaned = rawTitle.trim()
-        cleaned = cleaned.replace(Regex("(?i)^paid\\s+(?:to|at)\\s+"), "")
-        cleaned = cleaned.replace(Regex("(?i)^received\\s+from\\s+"), "")
+        cleaned = cleaned.replace(Regex("(?i)^paid\\s+(?:to|at|via)\\s+"), "")
+        cleaned = cleaned.replace(Regex("(?i)^received\\s+(?:from|via)\\s+"), "")
         cleaned = cleaned.replace(Regex("(?i)\\s*\\(my share\\)\\s*$"), "")
+        cleaned = cleaned.trim()
+        if (com.waleed.vaulta.android.data.notification.TransactionNotificationParser.isDltSenderHeader(cleaned)) {
+            cleaned = com.waleed.vaulta.android.data.notification.TransactionNotificationParser
+                .extractBankSourceFromDltHeader(cleaned) ?: "Bank Transfer"
+        }
         return cleaned.trim().ifBlank { "General Expense" }
+    }
+
+    fun isGenericOrDltPayeeTitle(rawTitle: String): Boolean {
+        val trimmed = rawTitle.trim()
+        if (trimmed.startsWith("Paid via ", ignoreCase = true) ||
+            trimmed.equals("Bank Debit", ignoreCase = true) ||
+            trimmed.equals("Paid via UPI", ignoreCase = true)
+        ) {
+            return true
+        }
+        val stripped = trimmed
+            .replace(Regex("(?i)^paid\\s+(?:to|at|via)\\s+"), "")
+            .replace(Regex("(?i)^received\\s+(?:from|via)\\s+"), "")
+            .replace(Regex("(?i)\\s*\\(my share\\)\\s*$"), "")
+            .trim()
+        return com.waleed.vaulta.android.data.notification.TransactionNotificationParser.isDltSenderHeader(stripped)
     }
 
     fun resolveCategory(item: ExpenseEntity): String {

@@ -1110,4 +1110,76 @@ class TransactionNotificationParserTest {
         assertTrue(list.any { it.code == "NGN" && it.country == "Nigeria" })
         assertTrue(list.any { it.code == "BRL" && it.country == "Brazil" })
     }
+
+    // ============================================================
+    // 14. Debit Alert Recipient Extraction & DLT Sender Exclusion (v1.5.23)
+    // ============================================================
+
+    @Test
+    fun testDltSenderIdsAreDetectedAndNeverUsedAsDebitPayee() {
+        assertTrue(TransactionNotificationParser.isDltSenderHeader("AX-ICICIT-S"))
+        assertTrue(TransactionNotificationParser.isDltSenderHeader("AD-ICICIT-S"))
+        assertTrue(TransactionNotificationParser.isDltSenderHeader("Ax-icicit-s"))
+        assertTrue(TransactionNotificationParser.isDltSenderHeader("VM-HDFCBK-S"))
+        assertTrue(TransactionNotificationParser.isDltSenderHeader("ICICIT"))
+        assertTrue(TransactionNotificationParser.isDltSenderHeader("ICICIB"))
+
+        assertFalse(TransactionNotificationParser.isDltSenderHeader("Zomato"))
+        assertFalse(TransactionNotificationParser.isDltSenderHeader("Chai Point"))
+        assertFalse(TransactionNotificationParser.isDltSenderHeader("Al-Baik"))
+
+        // Case 1: ICICI debit SMS with "; <Payee> credited."
+        val iciciAjaz = TransactionNotificationParser.parse(
+            packageName = "com.google.android.apps.messaging",
+            title = "AX-ICICIT-S",
+            text = "ICICI Bank Acct XX123 debited for Rs 294.41 on 07-Dec-26; AJAZ AHMAD credited. UPI:634109876543."
+        )
+        assertNotNull(iciciAjaz)
+        assertEquals("Expense", iciciAjaz!!.type)
+        assertEquals(294.41, iciciAjaz.amount, 0.01)
+        assertEquals("AJAZ Ahmad", iciciAjaz.rawMerchant)
+        assertEquals("Paid to AJAZ Ahmad", iciciAjaz.title)
+
+        // Case 2: ICICI debit SMS from AD-ICICIT-S with Asra Wani
+        val iciciAsra = TransactionNotificationParser.parse(
+            packageName = "com.google.android.apps.messaging",
+            title = "AD-ICICIT-S",
+            text = "ICICI Bank Acct XX123 debited for Rs 1,525.37 on 07-Dec-26; ASRA WANI credited. UPI:634109876544."
+        )
+        assertNotNull(iciciAsra)
+        assertEquals("Expense", iciciAsra!!.type)
+        assertEquals(1525.37, iciciAsra.amount, 0.01)
+        assertEquals("ASRA WANI", iciciAsra.rawMerchant)
+        assertEquals("Paid to ASRA WANI", iciciAsra.title)
+
+        // Case 3: HDFC SMS with "To <Merchant>"
+        val hdfcZomato = TransactionNotificationParser.parse(
+            packageName = "com.google.android.apps.messaging",
+            title = "VM-HDFCBK-S",
+            text = "Amt Sent Rs.450.00 From HDFC Bank A/C *1234 To Zomato On 07-12-26 Ref 6341009911"
+        )
+        assertNotNull(hdfcZomato)
+        assertEquals("Expense", hdfcZomato!!.type)
+        assertEquals("Paid to Zomato", hdfcZomato.title)
+
+        // Case 4: Debit SMS with NO recipient name must fall back to clean bank source, never Ax-icicit-s
+        val iciciNoPayee = TransactionNotificationParser.parse(
+            packageName = "com.google.android.apps.messaging",
+            title = "AX-ICICIT-S",
+            text = "Dear Customer, Acct XX123 is debited for Rs 500.00 on 07-Dec-26. Avl Bal Rs 12,000.00"
+        )
+        assertNotNull(iciciNoPayee)
+        assertEquals("Expense", iciciNoPayee!!.type)
+        assertNull(iciciNoPayee.rawMerchant)
+        assertEquals("Paid via ICICI Bank", iciciNoPayee.title)
+        assertFalse(iciciNoPayee.title.contains("Ax-icicit-s", ignoreCase = true))
+
+        // Case 5: Promo from DLT header remains blocked
+        val promoFromDlt = TransactionNotificationParser.parse(
+            packageName = "com.google.android.apps.messaging",
+            title = "AX-ICICIT-S",
+            text = "Get Rs.500 cashback on your first ICICI UPI spend today! Offer valid."
+        )
+        assertNull(promoFromDlt)
+    }
 }

@@ -1483,6 +1483,7 @@ class ExpenseRepositoryImpl @Inject constructor(
                 budgetManager.checkBudgetAndNotify(emptyList())
                 budgetManager.checkBalanceAndNotify(emptyList(), computedTotalBalance = 0.0)
             }
+            com.waleed.vaulta.android.appwidget.WidgetUpdateHelper.refreshWidgets(context)
         } catch (e: Exception) {
             Log.e("VaultaCloudSync", "Notice during clearCurrentUserData: ${e.message}", e)
         }
@@ -1547,6 +1548,7 @@ class ExpenseRepositoryImpl @Inject constructor(
                 updatedAt = System.currentTimeMillis()
             )
             userBalanceDao.upsert(balanceEntity)
+            com.waleed.vaulta.android.appwidget.WidgetUpdateHelper.refreshWidgets(context)
 
             // Trigger negative balance check with true totalBalance
             budgetManager.checkBalanceAndNotify(expenses, computedTotalBalance = liveCurrentBalance)

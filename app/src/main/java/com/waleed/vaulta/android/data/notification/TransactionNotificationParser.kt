@@ -676,10 +676,12 @@ object TransactionNotificationParser {
         val (currencyCode, currencySymbol) = normalizeCurrency(rawCurrency)
 
         // 5. Extract merchant / payee name and determine category
+        val sanitizedTitle = if (isDltSenderHeader(title)) "" else title
+        val extractionText = if (sanitizedTitle.isBlank()) fullBody else "$sanitizedTitle $fullBody"
         val rawMerchant = if (type == "Expense") {
-            extractDebitPayee(combinedText) ?: extractMerchant(title, fullBody, packageName)
+            extractDebitPayee(extractionText) ?: extractMerchant(sanitizedTitle, fullBody, packageName)
         } else {
-            extractMerchant(title, fullBody, packageName)
+            extractMerchant(sanitizedTitle, fullBody, packageName)
         }
         val category = mapCategory(rawMerchant, combinedText, type)
 
@@ -706,7 +708,11 @@ object TransactionNotificationParser {
             }
         } else {
             val fallbackBank = if (!titleIsAppName && title.isNotBlank() && title.length in 2..30) {
-                cleanMerchantName(title).ifBlank { null }
+                if (isDltSenderHeader(title)) {
+                    extractBankSourceFromDltHeader(title)
+                } else {
+                    cleanMerchantName(title).ifBlank { null }
+                }
             } else null
 
             if (fallbackBank != null) {
@@ -818,6 +824,61 @@ object TransactionNotificationParser {
         }
     }
 
+    private val DLT_TWO_HYPHEN_REGEX = Regex("""^[A-Za-z0-9]{2}-[A-Za-z0-9]{3,}-[STPGstpg]$""")
+    private val DLT_UPPER_HEADER_REGEX = Regex("""^[A-Z0-9]{2}-[A-Z0-9-]{4,}$""")
+    private val DLT_MIXED_BANK_HEADER_REGEX = Regex(
+        """^(?i)[A-Za-z]{2}-(?:ICICI[TB]?|HDFC[A-Z0-9]*|SBI[A-Z0-9]*|AXIS[A-Z0-9]*|KOTAK[A-Z0-9]*|JKBNK|JKBANK|PNB[A-Z0-9]*|BOB[A-Z0-9]*|CANBNK|UNIONB|INDUSB|YESB[A-Z0-9]*|IDFC[A-Z0-9]*|FEDB[A-Z0-9]*|PAYTM[A-Z0-9]*|AMZPAY|CITI[A-Z0-9]*|HSBC[A-Z0-9]*|AMEX[A-Z0-9]*|RBL[A-Z0-9]*|AUBL|DBS[A-Z0-9]*|SCBL|AIRBNK|JIOPAY)(?:-[A-Za-z0-9]{1,2})?$"""
+    )
+    private val STANDALONE_BANK_HEADER_CODES = setOf(
+        "ICICIT", "ICICIB", "HDFCBK", "SBIINB", "SBICRD", "SBIUPI", "AXISBK", "KOTAKB",
+        "JKBANK", "JKBNK", "PNBSMS", "BOBSMS", "BOBTXN", "CANBNK", "UNIONB", "INDUSB",
+        "YESBNK", "YESBK", "IDFCFB", "FEDBNK", "PAYTMB", "AMZPAY", "CITIBK", "HSBCIN"
+    )
+
+    /**
+     * Returns true if [raw] looks like a telecom/DLT SMS sender header (e.g., AX-ICICIT-S, AD-ICICIT-S,
+     * VM-HDFCBK-S, ICICIT, ICICIB) rather than a real person or merchant payee name.
+     */
+    fun isDltSenderHeader(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank() || trimmed.contains(' ') || trimmed.contains('@')) return false
+        if (STANDALONE_BANK_HEADER_CODES.contains(trimmed.uppercase(Locale.US))) return true
+        if (DLT_TWO_HYPHEN_REGEX.matches(trimmed)) return true
+        if (DLT_UPPER_HEADER_REGEX.matches(trimmed)) return true
+        if (DLT_MIXED_BANK_HEADER_REGEX.matches(trimmed)) return true
+        return false
+    }
+
+    /**
+     * Maps a DLT/bank sender header (such as AX-ICICIT-S) to a clean human-readable bank source label.
+     */
+    fun extractBankSourceFromDltHeader(raw: String): String? {
+        val upper = raw.trim().uppercase(Locale.US)
+        if (upper.isBlank()) return null
+        return when {
+            upper.contains("ICICI") -> "ICICI Bank"
+            upper.contains("HDFC") -> "HDFC Bank"
+            upper.contains("SBI") -> "SBI"
+            upper.contains("AXIS") -> "Axis Bank"
+            upper.contains("KOTAK") -> "Kotak Bank"
+            upper.contains("JKBNK") || upper.contains("JKBANK") || upper.contains("JKB") -> "J&K Bank"
+            upper.contains("PNB") -> "PNB"
+            upper.contains("BOB") || upper.contains("BARODA") -> "Bank of Baroda"
+            upper.contains("CANBNK") || upper.contains("CANARA") -> "Canara Bank"
+            upper.contains("UNION") || upper.contains("UBI") -> "Union Bank"
+            upper.contains("IDFC") -> "IDFC First Bank"
+            upper.contains("INDUS") -> "IndusInd Bank"
+            upper.contains("YES") -> "Yes Bank"
+            upper.contains("FED") -> "Federal Bank"
+            upper.contains("PAYTM") -> "Paytm"
+            upper.contains("AMZ") -> "Amazon Pay"
+            upper.contains("CITI") -> "Citibank"
+            upper.contains("HSBC") -> "HSBC"
+            upper.contains("AMEX") -> "American Express"
+            else -> null
+        }
+    }
+
     /**
      * Extracts merchant or sender name from notification title/body using financial regex rules.
      */
@@ -891,7 +952,7 @@ object TransactionNotificationParser {
 
     /**
      * Extracts outgoing UPI / bank debit payee names from SMS text, checking slash-delimited segments,
-     * explicit payee verbs, and VPA formats, while strictly ignoring noise tokens and digits.
+     * bank beneficiary patterns, explicit payee verbs, and VPA formats, while ignoring DLT headers & digits.
      */
     fun extractDebitPayee(fullText: String): String? {
         // 1. Slash-delimited bank UPI strings like UPI/P2P/<ref>/<PAYEE NAME> or UPI/<ref>/<PAYEE NAME>
@@ -902,11 +963,14 @@ object TransactionNotificationParser {
             val segments = slashMatch.groupValues[1].split("/").map { it.trim() }.filter { it.isNotBlank() }
             val noiseSegmentTokens = setOf(
                 "UPI", "P2P", "P2M", "DR", "CR", "NA", "REF", "PAYMENT", "TRANSFER",
-                "HDFC", "ICICI", "SBI", "AXIS", "KOTAK", "PNB", "BOB", "YES", "PAYTM"
+                "HDFC", "HDFCBK", "ICICI", "ICICIT", "ICICIB", "SBI", "SBIINB", "SBIUPI",
+                "AXIS", "AXISBK", "KOTAK", "KOTAKB", "PNB", "BOB", "YES", "YESBK",
+                "PAYTM", "JKBANK", "JKBNK", "OKICICI", "OKAXIS", "OKSBI", "OKHDFCBANK", "IBL", "YBL", "AXL"
             )
             for (seg in segments.reversed()) {
                 val segUpper = seg.uppercase(Locale.US)
                 if (noiseSegmentTokens.contains(segUpper)) continue
+                if (isDltSenderHeader(seg)) continue
                 if (seg.matches(Regex("""^\d+$""")) || seg.matches(Regex("""^(?i)(?:ref(?:no)?\.?\s*)?\d{4,}$"""))) continue
                 if (seg.count { it.isLetter() } >= 2) {
                     val cleaned = cleanMerchantName(seg)
@@ -915,14 +979,35 @@ object TransactionNotificationParser {
             }
         }
 
-        // 2. Explicit outgoing phrases:
-        // "credited to <merchant>", "transferred to <name>", "paid to <name>", "sent to <name>", "spent at <merchant>", "to <vpa/name>"
+        // 2. Indian bank SMS beneficiary pattern: "; AJAZ AHMAD credited." / ", ZOMATO credited"
+        val payeeCreditedPattern = Regex(
+            """(?i)(?:;|,|\band\b|\.)\s*(?:vpa\s*:?\s*)?(?!(?:your\s+)?(?:a/c|acct|account|bank|card|rs|inr|upi|amt|amount)\b)([A-Za-z][A-Za-z0-9\s.&'_@-]{1,40}?)\s+credited\b"""
+        )
+        for (m in payeeCreditedPattern.findAll(fullText)) {
+            val candidate = m.groupValues[1].trim()
+            if (candidate.contains("@")) {
+                formatVpaHandle(candidate)?.let { return it }
+                continue
+            }
+            val cleaned = cleanMerchantName(candidate)
+            if (cleaned.isNotBlank()) {
+                return cleaned
+            }
+        }
+
+        // 3. Explicit outgoing phrases:
+        // "credited to <merchant>", "transferred to <name>", "paid to <name>", "sent to <name>", "spent at <merchant>", "towards <name>", "to/at <vpa/name>"
         val explicitPayeePattern = Regex(
-            """(?i)\b(?:credited\s+to|transferred\s+to|trf\s+to|paid\s+to|sent\s+to|spent\s+(?:at|on)|purchase\s+at|to|paid)\s+(?:vpa\s*:?\s*)?([A-Za-z0-9][A-Za-z0-9\s.&'_@-]{1,40}?)(?=\s+(?:via|using|with|on\s+\d|ref|refno|rrn|upi|from|a/c|acct|at|bal|avl|and\b|[₹$€£]|rs\.?|inr|usd|eur|gbp)|\.\s|\.$|\r?\n|$)"""
+            """(?i)\b(?:credited\s+to|transferred\s+to|trf\s+to|paid\s+to|paid\s+at|sent\s+to|spent\s+(?:at|on)|purchase\s+(?:at|on)|purchased\s+at|towards|to|at)\s+(?:vpa\s*:?\s*)?([A-Za-z0-9][A-Za-z0-9\s.&'_@-]{1,40}?)(?=\s+(?:via|using|with|on\s+\d|ref|refno|rrn|upi|from|a/c|acct|at|bal|avl|and\b|for\b|by\b|[₹$€£]|rs\.?|inr|usd|eur|gbp)|\.\s|\.$|\r?\n|$)"""
+        )
+        val nonPayeeTokens = setOf(
+            "YOUR", "A/C", "ACCT", "ACCOUNT", "CARD", "BANK", "UPI", "DEBIT", "CREDIT",
+            "WALLET", "COMPLETE", "CONFIRM", "VERIFY", "RS", "INR", "USD", "EUR", "GBP"
         )
         val explicitMatches = explicitPayeePattern.findAll(fullText)
         for (m in explicitMatches) {
             val rawCandidate = m.groupValues[1].trim()
+            if (nonPayeeTokens.contains(rawCandidate.uppercase(Locale.US))) continue
             if (rawCandidate.matches(Regex("""^(?i)(?:your|a/c|acct|account)\b.*$"""))) continue
             if (rawCandidate.contains("@")) {
                 formatVpaHandle(rawCandidate)?.let { return it }
@@ -934,7 +1019,21 @@ object TransactionNotificationParser {
             }
         }
 
-        // 3. VPA fallback: if a UPI ID like rahul.sharma@okicici or 9876543210@ybl is present
+        // 4. Info / Remarks field: "Info: Swiggy" or "Info: BIL*...*Airtel"
+        val infoPattern = Regex("""(?i)\b(?:info|remarks?)\s*:\s*([A-Za-z0-9/*.\-_ ]{2,50}?)(?=\s*(?:\.\s|\.$|\r?\n|\bavl\b|\bbal\b|\bref\b|$))""")
+        val infoMatch = infoPattern.find(fullText)
+        if (infoMatch != null) {
+            val parts = infoMatch.groupValues[1].split("/", "*").map { it.trim() }.filter { it.isNotBlank() }
+            val infoNoise = setOf("UPI", "VPS", "BIL", "INFT", "NEFT", "IMPS", "MMT", "DR", "CR", "NA")
+            for (part in parts.reversed()) {
+                if (infoNoise.contains(part.uppercase(Locale.US)) || isDltSenderHeader(part)) continue
+                if (part.matches(Regex("""^\d+$"""))) continue
+                val cleaned = cleanMerchantName(part)
+                if (cleaned.isNotBlank() && cleaned.length >= 2) return cleaned
+            }
+        }
+
+        // 5. VPA fallback: if a UPI ID like rahul.sharma@okicici or 9876543210@ybl is present
         val vpaPattern = Regex("""(?i)\b([A-Za-z0-9][A-Za-z0-9.\-_]{1,30}@[A-Za-z0-9]{2,15})\b""")
         val vpaMatch = vpaPattern.find(fullText)
         if (vpaMatch != null) {
@@ -968,6 +1067,11 @@ object TransactionNotificationParser {
 
         // 1. If pure phone number or reference digits, never use as merchant/recipient name
         if (trimmed.matches(Regex("""^\+?\d{6,15}$"""))) {
+            return ""
+        }
+
+        // Discard telecom/DLT sender headers (e.g. AX-ICICIT-S, AD-ICICIT-S, Ax-icicit-s, ICICIT)
+        if (isDltSenderHeader(trimmed)) {
             return ""
         }
 
@@ -1011,6 +1115,7 @@ object TransactionNotificationParser {
         )
         val upperStripped = stripped.uppercase(Locale.US)
         if (noiseTokens.contains(upperStripped) ||
+            isDltSenderHeader(stripped) ||
             upperStripped.startsWith("UPI TRANSFER") ||
             upperStripped.startsWith("UPI-") ||
             stripped.matches(Regex("""^(?i)(?:upi\s+)?transfer(?:\s*\(.*\))?$"""))

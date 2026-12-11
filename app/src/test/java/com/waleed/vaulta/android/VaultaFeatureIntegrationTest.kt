@@ -1100,4 +1100,98 @@ class VaultaFeatureIntegrationTest {
         assertEquals("SETTLED", settled.status)
         assertEquals(1733905000000L, settled.settledAt)
     }
+
+    @Test
+    fun testMoneyRecapCleansDltPayeeTitlesAndPrefersRealRecipients() {
+        val dateStr = com.waleed.vaulta.android.utils.Utils.formatDateToHumanReadableForm(1733600000000L) // Dec 2024
+        val expenses = listOf(
+            ExpenseEntity(id = 1, title = "Paid to Ax-icicit-s", amount = 294.41, date = dateStr, type = "Expense"),
+            ExpenseEntity(id = 2, title = "Paid to Ad-icicit-s", amount = 1525.37, date = dateStr, type = "Expense"),
+            ExpenseEntity(id = 3, title = "Paid to Ax-icicit-s", amount = 410.0, date = dateStr, type = "Expense"),
+            ExpenseEntity(id = 4, title = "Paid to Swiggy", amount = 240.0, date = dateStr, type = "Expense")
+        )
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = 1733600000000L }
+        val option = com.waleed.vaulta.android.feature.recap.RecapPeriodOption(
+            year = cal.get(java.util.Calendar.YEAR),
+            month = cal.get(java.util.Calendar.MONTH) + 1,
+            label = "Dec ${cal.get(java.util.Calendar.YEAR)}"
+        )
+
+        val recap = com.waleed.vaulta.android.feature.recap.MoneyRecapCalculator.computeRecap(
+            expenses = expenses,
+            creditOwes = emptyList(),
+            sharedSplits = emptyList(),
+            monthlyBudget = 5000.0,
+            option = option
+        )
+
+        assertEquals("Swiggy", recap.topPayeeName)
+        assertEquals(1, recap.topPayeeCount)
+
+        // When only legacy DLT titles exist, they clean to "ICICI Bank", never "Ax-icicit-s"
+        val onlyLegacyDlt = listOf(
+            ExpenseEntity(id = 1, title = "Paid to Ax-icicit-s", amount = 300.0, date = dateStr, type = "Expense")
+        )
+        val legacyRecap = com.waleed.vaulta.android.feature.recap.MoneyRecapCalculator.computeRecap(
+            expenses = onlyLegacyDlt,
+            creditOwes = emptyList(),
+            sharedSplits = emptyList(),
+            monthlyBudget = 0.0,
+            option = option
+        )
+        assertEquals("ICICI Bank", legacyRecap.topPayeeName)
+        assertEquals("Coffee", com.waleed.vaulta.android.feature.recap.MoneyRecapCalculator.normalizePayeeName("Coffee"))
+    }
+
+    @Test
+    fun testVaultaWidgetCalculatorComputesBalanceTodayAndMonthlySpend() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 11, 14, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val todayMs = cal.timeInMillis
+        val earlierMonthCal = (cal.clone() as java.util.Calendar).apply {
+            set(java.util.Calendar.DAY_OF_MONTH, 2)
+        }
+        val prevMonthCal = (cal.clone() as java.util.Calendar).apply {
+            add(java.util.Calendar.MONTH, -1)
+        }
+
+        val todayStr = com.waleed.vaulta.android.utils.Utils.formatDateToHumanReadableForm(todayMs)
+        val earlierMonthStr = com.waleed.vaulta.android.utils.Utils.formatDateToHumanReadableForm(earlierMonthCal.timeInMillis)
+        val prevMonthStr = com.waleed.vaulta.android.utils.Utils.formatDateToHumanReadableForm(prevMonthCal.timeInMillis)
+
+        val expenses = listOf(
+            ExpenseEntity(id = 1, title = "Salary", amount = 10000.0, date = earlierMonthStr, type = "Income"),
+            ExpenseEntity(id = 2, title = "Chai Point", amount = 120.0, date = todayStr, type = "Expense"),
+            ExpenseEntity(id = 3, title = "Lunch", amount = 280.0, date = todayStr, type = "Expense"),
+            ExpenseEntity(id = 4, title = "Grocery", amount = 1600.0, date = earlierMonthStr, type = "Expense"),
+            ExpenseEntity(id = 5, title = "Last Month", amount = 900.0, date = prevMonthStr, type = "Expense")
+        )
+        val inrCurrency = com.waleed.vaulta.android.data.CurrencyManager.supportedCurrencies.first { it.code == "INR" }
+
+        val summary = com.waleed.vaulta.android.appwidget.VaultaWidgetCalculator.computeSummary(
+            expenses = expenses,
+            userBalance = null,
+            initialBalance = 1000.0,
+            currency = inrCurrency,
+            nowMillis = todayMs
+        )
+        // Balance: 1000 + 10000 - (120 + 280 + 1600 + 900) = 8100.0
+        assertEquals("₹8,100.00", summary.totalBalanceFormatted)
+        assertEquals("₹400.00", summary.todayExpenseFormatted)
+        assertEquals("₹2,000.00", summary.monthExpenseFormatted)
+
+        // Empty / Guest fallback
+        val emptySummary = com.waleed.vaulta.android.appwidget.VaultaWidgetCalculator.computeSummary(
+            expenses = emptyList(),
+            userBalance = null,
+            initialBalance = 0.0,
+            currency = inrCurrency,
+            nowMillis = todayMs
+        )
+        assertEquals("₹0.00", emptySummary.totalBalanceFormatted)
+        assertEquals("₹0.00", emptySummary.todayExpenseFormatted)
+        assertEquals("₹0.00", emptySummary.monthExpenseFormatted)
+    }
 }

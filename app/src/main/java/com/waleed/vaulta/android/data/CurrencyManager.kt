@@ -223,10 +223,12 @@ object CurrencyManager {
     )
 
     private var sharedPreferences: SharedPreferences? = null
+    private var appContext: Context? = null
     private val _selectedCurrency = MutableStateFlow(defaultCurrency)
     val selectedCurrency: StateFlow<CurrencyItem> = _selectedCurrency.asStateFlow()
 
     fun init(context: Context) {
+        appContext = context.applicationContext
         if (sharedPreferences == null) {
             sharedPreferences = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val localeDefault = try {
@@ -276,6 +278,7 @@ object CurrencyManager {
             editor?.putString("${KEY_CURRENCY_CODE}_$userKey", currency.code)
         }
         editor?.apply()
+        com.waleed.vaulta.android.appwidget.WidgetUpdateHelper.refreshWidgets(appContext)
 
         if (userKey.isNotBlank() && userKey != "guest" && com.waleed.vaulta.android.data.auth.supabase.SupabaseClientProvider.isConfigured()) {
             CoroutineScope(Dispatchers.IO).launch {

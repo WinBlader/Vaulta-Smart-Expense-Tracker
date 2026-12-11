@@ -1,3 +1,10 @@
 <resources>
     <string name="app_name">Vaulta</string>
+    <string name="widget_vaulta_name">Vaulta Finance Summary</string>
+    <string name="widget_vaulta_description">Track your total balance, today\'s spends, and monthly expenses right from your Home screen.</string>
+    <string name="widget_add_expense">+ Add Expense</string>
+    <string name="widget_total_balance">Total Balance</string>
+    <string name="widget_today_expense">Today</string>
+    <string name="widget_month_expense">This Month</string>
+    <string name="widget_default_amount">—</string>
 </resources>

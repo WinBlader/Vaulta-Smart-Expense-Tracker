@@ -50,13 +50,34 @@ import com.waleed.vaulta.android.widget.VaultaSnackbarHost
 @Composable
 fun NavHostScreen(
     isLoggedIn: Boolean = false,
-    isPrivacyPolicyAccepted: Boolean = false
+    isPrivacyPolicyAccepted: Boolean = false,
+    pendingWidgetAction: String? = null,
+    onWidgetActionConsumed: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     var bottomBarVisibility by remember {
         mutableStateOf(false)
     }
     val startDest = NavRouts.splash
+    val navBackStackEntry = navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry.value?.destination?.route
+
+    androidx.compose.runtime.LaunchedEffect(pendingWidgetAction, currentRoute) {
+        if (pendingWidgetAction == com.waleed.vaulta.android.appwidget.VaultaHomeWidgetProvider.ACTION_ADD_EXPENSE &&
+            currentRoute != null &&
+            currentRoute != NavRouts.splash &&
+            currentRoute != NavRouts.login &&
+            currentRoute != "/signup" &&
+            currentRoute != NavRouts.privacy_policy_consent
+        ) {
+            onWidgetActionConsumed()
+            if (currentRoute != "/add_exp") {
+                navController.navigate("/add_exp") {
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(bottomBar = {

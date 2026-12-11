@@ -45,6 +45,7 @@
 ### 1. 💸 Expense, Income & Balance Tracking
 - **Fast Cash Flow Entry:** Dedicated entry screens for expenses and income with quick category presets, custom merchant/project titles, optional notes, and date selection.
 - **Total & Opening Balance Control:** View live net balance computed across opening balance, income, expenses, and settled/pending credit obligations without distorting monthly spending analytics.
+- **Home Screen Widget:** Resizable Android Home Screen Widget (`Vaulta Finance Summary`) showing live Total Balance, Today's spends, and Monthly expenses in your chosen currency with one-tap dashboard access and a `+ Add Expense` quick shortcut.
 - **Multi-Currency Support (178 Countries):** Switch seamlessly across **178 country currency options** (spanning Rupee, Dollar, Pound, Riyal, Dirham, Dinar, Euro, and local regional currencies) with instant country/code search from profile settings.
 - **Safe Editing & Deletion:** Inspect full details, edit any record in place, or delete via swipe or long-press menu with confirmation dialogs and instant Undo support.
 
@@ -55,7 +56,7 @@
 - **Flexible Settlements:** Settle individual entries, settle entire split groups in one tap, or apply custom partial settlement amounts.
 
 ### 3. ⚡ On-Device Smart UPI, Bank & Email Alert Auto-Detection
-- **Opt-In Global & Indian Multi-Channel Alert Parsing:** Uses Android's `NotificationListenerService` (with zero `READ_SMS`, `RECEIVE_SMS`, or `GET_ACCOUNTS` permissions) when enabled by the user to capture both micro-transactions (`₹1`–`₹500`) and standard multi-currency payments across **Indian & international UPI/payment apps** (Google Pay, Google Wallet, PhonePe, Paytm, BHIM, CRED, Amazon Pay, WhatsApp Pay, PayPal, Venmo, Cash App, Revolut, Wise, Monzo, Alipay, GrabPay, M-Pesa, etc.), **Indian & global banking apps** (iMobile Pay, YONO, Axis, HDFC, Kotak, Union Bank, J&K Bank, Chase, BofA, Citi, Barclays, HSBC, Emirates NBD, DBS, etc.), **system SMS apps**, and **verified bank transaction email alerts** (Gmail, Outlook, Yahoo, Samsung Email, ProtonMail)—including dual-keyword debits (`"debited ... and credited to merchant"`) and card spends.
+- **Opt-In Global & Indian Multi-Channel Alert Parsing:** Uses Android's `NotificationListenerService` (with zero `READ_SMS`, `RECEIVE_SMS`, or `GET_ACCOUNTS` permissions) when enabled by the user to capture both micro-transactions (`₹1`–`₹500`) and standard multi-currency payments across **Indian & international UPI/payment apps** (Google Pay, Google Wallet, PhonePe, Paytm, BHIM, CRED, Amazon Pay, WhatsApp Pay, PayPal, Venmo, Cash App, Revolut, Wise, Monzo, Alipay, GrabPay, M-Pesa, etc.), **Indian & global banking apps** (iMobile Pay, YONO, Axis, HDFC, Kotak, Union Bank, J&K Bank, Chase, BofA, Citi, Barclays, HSBC, Emirates NBD, DBS, etc.), **system SMS apps**, and **verified bank transaction email alerts** (Gmail, Outlook, Yahoo, Samsung Email, ProtonMail)—including dual-keyword debits (`"debited ... and credited to merchant"`), bank beneficiary alerts (`"; <Payee> credited"`), and card spends while filtering DLT SMS sender headers (`AX-ICICIT-S`, `AD-ICICIT-S`, etc.) into clean bank metadata rather than payees.
 - **Cross-Channel Deduplication & Strict Anti-Promo Filtering:** Combines serialized notification processing, 24-hour UTR/reference matching, a rolling 5-minute amount/type window, and local database duplicate checks to prevent double-logging across SMS, UPI push, and bank email alerts—while strictly discarding OTPs, e-statements, payment requests, bill reminders, failed alerts, personal chats/emails, and **promotional money spam** (cashback lures, win/earn offers, pre-approved loans, credit limit bumps, vouchers, coupons, and KYC promos).
 - **Private On-Device Processing:** Raw notification content is parsed locally in memory and is never saved or uploaded.
 
@@ -159,6 +160,7 @@ Vaulta-Smart-Expense-Tracker/
 │   ├── src/
 │   │   ├── main/
 │   │   │   ├── java/com/waleed/vaulta/android/
+│   │   │   │   ├── appwidget/               # Android Home Screen Widget provider & summary helper
 │   │   │   │   ├── base/                    # Base ViewModels & navigation event contracts
 │   │   │   │   ├── data/
 │   │   │   │   │   ├── auth/                # Auth services, OTP manager & phone normalization

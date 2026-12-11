@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
@@ -45,6 +46,13 @@ class MainActivity : ComponentActivity() {
     lateinit var expenseRepository: com.waleed.vaulta.android.data.repository.ExpenseRepository
 
     private var lastResumeSyncAt: Long = 0L
+    private val pendingWidgetActionState = mutableStateOf<String?>(null)
+
+    private fun extractWidgetAction(intent: Intent?): String? {
+        return intent?.getStringExtra(
+            com.waleed.vaulta.android.appwidget.VaultaHomeWidgetProvider.EXTRA_WIDGET_ACTION
+        )?.takeIf { it.isNotBlank() }
+    }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -63,6 +71,7 @@ class MainActivity : ComponentActivity() {
         try {
             SupabaseClientProvider.client.handleDeeplinks(intent)
         } catch (_: Exception) {}
+        pendingWidgetActionState.value = extractWidgetAction(intent)
 
         // Trigger cloud sync, reinstall restoration, and Realtime subscription on launch if authenticated
         if (authRepository.isLoggedIn()) {
@@ -125,7 +134,9 @@ class MainActivity : ComponentActivity() {
                 ) {
                     NavHostScreen(
                         isLoggedIn = authRepository.isLoggedIn(),
-                        isPrivacyPolicyAccepted = authRepository.isPrivacyPolicyAccepted()
+                        isPrivacyPolicyAccepted = authRepository.isPrivacyPolicyAccepted(),
+                        pendingWidgetAction = pendingWidgetActionState.value,
+                        onWidgetActionConsumed = { pendingWidgetActionState.value = null }
                     )
                 }
             }
@@ -150,5 +161,8 @@ class MainActivity : ComponentActivity() {
         try {
             SupabaseClientProvider.client.handleDeeplinks(intent)
         } catch (_: Exception) {}
+        extractWidgetAction(intent)?.let { action ->
+            pendingWidgetActionState.value = action
+        }
     }
 }

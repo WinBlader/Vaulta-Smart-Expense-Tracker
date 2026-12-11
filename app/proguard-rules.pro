@@ -27,13 +27,15 @@
 -dontwarn androidx.room.paging.**
 
 # --- Dagger Hilt & EntryPoints ---
-# Keep custom @EntryPoint interfaces used by NotificationListenerService & WorkManager
+# Keep custom @EntryPoint interfaces used by NotificationListenerService, WorkManager & Home Widget
 -keep interface com.waleed.vaulta.android.data.notification.VaultaNotificationListenerService$ListenerEntryPoint { *; }
 -keep interface com.waleed.vaulta.android.data.sync.CloudSyncWorker$SyncWorkerEntryPoint { *; }
+-keep interface com.waleed.vaulta.android.appwidget.VaultaHomeWidgetProvider$WidgetEntryPoint { *; }
 -keep class * extends androidx.work.CoroutineWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 -keep class com.waleed.vaulta.android.data.notification.VaultaNotificationListenerService
+-keep class com.waleed.vaulta.android.appwidget.VaultaHomeWidgetProvider { *; }
 
 # --- Kotlinx Serialization & App DTOs ---
 # Keep only @Serializable DTOs & Entities (not UI/ViewModel classes) so R8 optimizes remaining app code
