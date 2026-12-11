@@ -286,9 +286,11 @@ object TransactionNotificationParser {
         "com.sonyericsson.conversations"      // Sony Xperia Messages
     )
 
-    // Major Indian UPI apps, wallets, and banking applications
+    // Indian & Global UPI / Payment / Wallet / Fintech apps
     val ALLOWED_UPI_PACKAGES = setOf(
-        "com.google.android.apps.nbu.paisa.user", // Google Pay
+        // India UPI & Fintech
+        "com.google.android.apps.nbu.paisa.user", // Google Pay (India / Tez)
+        "com.google.android.apps.walletnfcrel",   // Google Wallet / Global GPay
         "com.phonepe.app",                        // PhonePe
         "com.phonepe.app.business",               // PhonePe Business
         "net.one97.paytm",                        // Paytm
@@ -305,12 +307,39 @@ object TransactionNotificationParser {
         "money.jupiter",                          // Jupiter
         "com.epifi.paisa",                        // Fi Money
         "com.bharatpe.app",                       // BharatPe
-        "in.co.bharatpe.merchant"                 // BharatPe Merchant
+        "in.co.bharatpe.merchant",                // BharatPe Merchant
+        "com.jio.myjio",                          // JioPay / MyJio
+        "com.tatadigital.tcp",                    // Tata Neu UPI
+        "com.nextbillion.groww",                  // Groww Pay
+        "com.samsung.android.spay",               // Samsung Wallet / Pay
+        "com.samsung.android.spaymini",           // Samsung Pay Mini
+        "com.popclub.app",                        // POP UPI
+        "in.gokiwi.kiwi",                         // Kiwi UPI
+        "com.cheq.android",                       // CheQ
+        // Global Wallets, P2P & Neobanks
+        "com.paypal.android.p2pmobile",           // PayPal
+        "com.venmo",                              // Venmo (US)
+        "com.squareup.cash",                      // Cash App (US/UK)
+        "com.revolut.revolut",                    // Revolut (UK/EU/Global)
+        "com.transferwise.android",               // Wise (Global)
+        "co.uk.getmondo",                         // Monzo (UK)
+        "com.starlingbank.android",               // Starling Bank (UK)
+        "de.number26.android",                    // N26 (EU)
+        "com.bunq.android",                       // bunq (EU)
+        "com.stcpay",                             // stc pay (Saudi Arabia)
+        "com.grabtaxi.passenger",                 // GrabPay (SEA)
+        "jp.ne.paypay.android.app",               // PayPay (Japan)
+        "com.eg.android.AlipayGphone",            // Alipay (China/Global)
+        "com.globe.gcash.android",                // GCash (Philippines)
+        "com.safaricom.android.mpesa"             // M-Pesa (Kenya/Africa)
     )
 
+    // Indian Public/Private/Regional Banks & International Banks
     val ALLOWED_BANK_PACKAGES = setOf(
+        // India Banks
         "com.sbi.lotusintouch",                   // SBI YONO
         "com.sbi.SBIFreedomPlus",                 // SBI YONO Lite
+        "com.sbicard.androidapp",                 // SBI Card
         "com.snapwork.hdfc",                      // HDFC MobileBanking
         "com.hdfc.payzapp",                       // HDFC PayZapp
         "com.enstage.wibmo.hdfc",                 // HDFC PayZapp Legacy
@@ -330,12 +359,54 @@ object TransactionNotificationParser {
         "com.infrasofttech.jkbank",               // J&K Bank Mobile
         "com.canara.mobilebanking",               // Canara ai1
         "com.infrasofttech.CentralBank",          // Central Bank of India
+        "com.unionbank.ecommerce.mobile.android", // Union Bank Vyom
+        "com.boi.app",                            // Bank of India BOI Mobile
+        "com.IndianBank.IndOASIS",                // Indian Bank IndOASIS
         "com.idfcfirstbank.optimus",              // IDFC FIRST Bank
         "com.fedmobile",                          // Federal Bank FedMobile
         "com.indusind.mobile",                    // IndusMobile
         "com.yesbank",                            // IRIS by YES Bank
         "com.aubank.aumb",                        // AU 0101
-        "com.myairtelapp"                         // Airtel Thanks / Payments Bank
+        "com.rblbank.mobank",                     // RBL MoBank
+        "com.ktk.app",                            // Karnataka Bank KBL
+        "com.sib.mobile",                         // South Indian Bank SIB Mirror+
+        "com.kvb.mobile",                         // Karur Vysya Bank
+        "com.bandhan.mbandhan",                   // Bandhan Bank mBandhan
+        "com.dbs.in.digibank",                    // DBS digibank India
+        "com.hsbc.hsbcindia",                     // HSBC India
+        "com.scb.breezepay.in",                   // Standard Chartered India
+        "com.myairtelapp",                        // Airtel Thanks / Payments Bank
+        // International Banks (US, UK, EU, Middle East, APAC, Canada, Australia)
+        "com.chase.sig.android",                  // Chase Mobile (US)
+        "com.infonow.bofa",                       // Bank of America (US)
+        "com.wf.wellsfargomobile",                // Wells Fargo (US)
+        "com.citi.citimobile",                    // Citibank (US/Global)
+        "com.konylabs.capitalone",                // Capital One (US/UK)
+        "com.americanexpress.android.acctsvcs.us",// American Express US
+        "com.americanexpress.android.acctsvcs.uk",// American Express UK
+        "com.barclays.android.barclaysmobilebanking", // Barclays (UK)
+        "uk.co.hsbc.hsbcukmobilebanking",         // HSBC UK
+        "com.grppl.android.shell.CMBlloydsTSB73", // Lloyds Bank (UK)
+        "com.rbs.mobile.android.natwest",         // NatWest (UK)
+        "com.ing.mobile",                         // ING (EU/Global)
+        "com.db.pwcc.dbmobile",                   // Deutsche Bank (DE)
+        "es.bancosantander.apps",                 // Santander (ES)
+        "uk.co.santander.santanderUK",            // Santander (UK)
+        "com.emiratesnbd.android",                // Emirates NBD (UAE)
+        "com.adcb.android",                       // ADCB (UAE)
+        "com.fab.mobile",                         // First Abu Dhabi Bank (UAE)
+        "com.alrajhibank.mobile",                 // Al Rajhi Bank (Saudi Arabia)
+        "com.dbs.sg.dbsmbanking",                 // DBS digibank (Singapore)
+        "com.dbs.dbspaylah",                      // DBS PayLah! (Singapore)
+        "com.ocbc.mobile",                        // OCBC Digital (Singapore)
+        "com.uob.mighty.app",                     // UOB TMRW (Singapore/SEA)
+        "com.commbank.netbank",                   // CommBank (Australia)
+        "com.anz.android.gomoney",                // ANZ (Australia/NZ)
+        "au.com.nab.mobile",                      // NAB (Australia)
+        "org.westpac.bank",                       // Westpac (Australia)
+        "com.td",                                 // TD Bank (Canada/US)
+        "com.rbc.mobile.android",                 // RBC Mobile (Canada)
+        "com.scotiabank.banking"                  // Scotiabank (Canada)
     )
 
     // Email clients evaluated ONLY when the notification clearly comes from a bank/UPI sender with a debit/credit alert
@@ -410,11 +481,11 @@ object TransactionNotificationParser {
     fun isEmailPackage(packageName: String): Boolean = ALLOWED_EMAIL_PACKAGES.contains(packageName)
 
     private val EMAIL_BANK_SENDER_REGEX = Regex(
-        """(?i)\b(?:icici|hdfc|sbi|axis|kotak|pnb|bob|bank\s+of\s+baroda|canara|union\s+bank|j\s*&\s*k\s+bank|jk\s*bank|idfc|indusind|yes\s+bank|au\s+bank|federal\s+bank|paytm\s+payments\s+bank|upi|bank\s+alert|transaction\s+alert|alerts?@)\b"""
+        """(?i)\b(?:icici|hdfc|sbi|axis|kotak|pnb|bob|bank\s+of\s+baroda|canara|union\s+bank|bank\s+of\s+india|indian\s+bank|j\s*&\s*k\s+bank|jk\s*bank|idfc|indusind|yes\s+bank|au\s+bank|federal\s+bank|rbl\s+bank|karnataka\s+bank|south\s+indian\s+bank|karur\s+vysya|bandhan\s+bank|paytm\s+payments\s+bank|chase|bank\s+of\s+america|wells\s+fargo|citibank|citi|capital\s+one|american\s+express|amex|barclays|hsbc|lloyds|natwest|monzo|revolut|wise|starling|n26|bunq|santander|ing\s+bank|deutsche\s+bank|emirates\s+nbd|adcb|first\s+abu\s+dhabi|al\s+rajhi|dbs|ocbc|uob|commbank|anz|nab|westpac|td\s+bank|rbc|scotiabank|standard\s+chartered|paypal|venmo|upi|bank\s+alert|transaction\s+alert|card\s+alert|alerts?@)\b"""
     )
 
     private val EMAIL_EXCLUSION_REGEX = Regex(
-        """(?i)\b(?:e-statement|estatement|monthly\s+statement|credit\s+card\s+statement|account\s+statement|statement\s+(?:is\s+)?(?:ready|for|attached|generated)|credit\s+card\s+bill|minimum\s+amount\s+due|newsletter|unsubscribe|promotional|offer\s+valid)\b"""
+        """(?i)\b(?:e-statement|estatement|monthly\s+statement|credit\s+card\s+statement|account\s+statement|statement\s+(?:is\s+)?(?:ready|for|attached|generated)|credit\s+card\s+bill|minimum\s+amount\s+due|newsletter|unsubscribe|promotional|offer\s+valid|promo\s+code|coupon\s+code|pre-approved)\b"""
     )
 
     // Strict Noise & Scam Filter:
@@ -433,25 +504,25 @@ object TransactionNotificationParser {
     )
 
     private val PROMO_REGEX = Regex(
-        """(?i)\b(?:win\s+up\s+to|cashback\s+offer|flat\s+\d+%\s+off|pre[- ]approved\s+loan|apply\s+now|claim\s+your|special\s+offer|congratulations\s+you\s+won|credit\s+score|cibil\s+score|credit\s+report|instant\s+loan|\boffer\b)\b"""
+        """(?i)\b(?:win\s+up\s+to|win\s+(?:[₹$€£¥₩฿₱₫₺₽₦]|rs\.?|inr|usd|eur|gbp|aed|sar)|you\s+(?:won|have\s+won|are\s+eligible|unlocked)|congratulations|cashback\s+offer|flat\s+\d+%\s+off|up\s+to\s+\d+%\s+off|\d+%\s+(?:discount|off|cashback)|pre[- ]approved(?:\s+(?:loan|limit|offer|card))?|apply\s+now|claim\s+(?:your|now)|unlock\s+(?:your|[₹$€£]|rs\.?)|redeem\s+(?:now|your)|special\s+offer|limited\s+(?:time|period)\s+offer|credit\s+score|cibil\s+score|credit\s+report|instant\s+loan|loan\s+(?:up\s+to|of\s+(?:[₹$€£]|rs\.?|inr)|approved|offer)|eligible\s+for|credit\s+limit\s+(?:increased|offer|enhancement)|emi\s+starting|zero\s+processing\s+fee|refer\s*(?:&|and)\s*earn|invite\s*(?:&|and)\s*earn|earn\s+(?:up\s+to\s+)?(?:[₹$€£]|rs\.?|inr|usd)|get\s+(?:instant\s+|flat\s+|up\s+to\s+)?(?:[₹$€£]|rs\.?|inr|usd)\s*[\d,.]+\s+(?:cashback|bonus|off|discount|reward|voucher)|scratch\s+card|promo\s+code|coupon\s+code|voucher\s+(?:worth|code)|reward\s+points?|bonus\s+points?|supercoins|play\s+now|spin\s*(?:&|and)\s*win|jackpot|rummy|shop\s+for\s+(?:[₹$€£]|rs\.?)|save\s+(?:up\s+to\s+)?(?:[₹$€£]|rs\.?|inr|usd)|recharge\s+now|kyc\s+(?:pending|expired|update)|expir(?:es|ing)\s+(?:soon|today|tomorrow)|\boffer\b|\bpromo\b|\bdiscount\b)\b"""
     )
 
     // Financial & banking context verification
-    // Matches currency + transaction indicator across Indian UPI apps and bank SMS/app alerts
-    // while keeping casual chat messages cleanly excluded.
+    // Matches currency + transaction indicator across Indian UPI apps and global bank/SMS/email alerts
+    // while keeping casual chat messages and promo alerts cleanly excluded.
     private val FINANCIAL_CONTEXT_REGEX = Regex(
-        """(?i)(?:\b(?:a/c|acct|account|card\b|ending\s+(?:in\s+)?(?:\d+|x+)|upi|vpa|utr|ref(?:\s*no\.?)?|txn|trans|transfer|transferred|bank|neft|rtgs|imps|pos\b|atm\b|bal(?:ance)?|avl\.?\s*bal|debited|credited|paid|sent|received|deposited|withdrawn|withdrawal|spent|purchase|purchased|payment)\b|upi/(?:dr|cr))"""
+        """(?i)(?:\b(?:a/c|acct|account|card\b|ending\s+(?:in\s+)?(?:\d+|x+)|upi|vpa|utr|ref(?:\s*no\.?)?|txn|trans|transfer|transferred|bank|neft|rtgs|imps|ach|sepa|swift|faster\s+payments|pos\b|atm\b|bal(?:ance)?|avl\.?\s*bal|debited|credited|paid|sent|received|deposited|withdrawn|withdrawal|spent|purchase|purchased|payment)\b|upi/(?:dr|cr))"""
     )
 
     // Explicit incoming P2P / user-credit indicators (money coming IN to the user)
     private val EXPLICIT_INCOMING_P2P_REGEX = Regex(
-        """(?i)\b(?:(?:has\s+)?(?:paid|sent|transferred)\s+you|paid\s+to\s+you|you\s+received|received\s+from|received(?:\s*[:\-])?\s*(?:[₹$€£]|rs\.?|inr|usd|eur|gbp|aed|sar|sgd|aud|cad|jpy)\s*[\d,.]|money\s+received|payment\s+from)\b"""
+        """(?i)\b(?:(?:has\s+)?(?:paid|sent|transferred)\s+you|paid\s+to\s+you|you\s+received|received\s+from|received(?:\s*[:\-])?\s*(?:[₹$€£¥₩฿₱₫₺₽₦]|rs\.?|inr|usd|eur|gbp|aed|sar|sgd|aud|cad|jpy|chf|cny|krw|thb|myr|idr|php|vnd|try|zar|brl|mxn|sek|nok|dkk|pln|nzd|hkd|twd|kwd|qar|bhd|omr|egp|ngn|kes|pkr|bdt|lkr|npr|rm|rp|zł|kr|r\$)\s*[\d,.]|money\s+received|payment\s+from)\b"""
     )
 
     // Explicit user-account debit indicators — checked FIRST so "debited ... and credited to <merchant>"
     // and credit-card spend alerts always classify as Expense.
     private val EXPLICIT_DEBIT_REGEX = Regex(
-        """(?i)(?:\b(?:debited\s+(?:from|by|with|for)|is\s+debited|has\s+been\s+debited|amt\.?\s*debited|amount\s+debited|debited|money\s+sent|paid\s+to|paid\s+at|paid(?:\s*[:\-])?\s*(?:[₹$€£]|rs\.?|inr|usd|eur|gbp|aed|sar)|you\s+paid|you\s+sent|sent\s+to|sent(?:\s*[:\-])?\s*(?:[₹$€£]|rs\.?|inr|usd|eur|gbp|aed|sar)|payment\s+of|spent\s+on|spent\s+at|withdrawn|withdrawal|purchase\s+of|purchase\s+at|purchased|transferred\s+to(?!\s+you\b|\s+your\b)|trf\s+to)\b|upi/dr)"""
+        """(?i)(?:\b(?:debited\s+(?:from|by|with|for)|is\s+debited|has\s+been\s+debited|amt\.?\s*debited|amount\s+debited|debited|money\s+sent|paid\s+to|paid\s+at|paid(?:\s*[:\-])?\s*(?:[₹$€£¥₩฿₱₫₺₽₦]|rs\.?|inr|usd|eur|gbp|aed|sar|sgd|aud|cad|jpy|chf|cny|krw|thb|myr|idr|php|vnd|try|zar|brl|mxn|sek|nok|dkk|pln|nzd|hkd|twd|kwd|qar|bhd|omr|egp|ngn|kes|pkr|bdt|lkr|npr|rm|rp|zł|kr|r\$)|you\s+paid|you\s+sent|sent\s+to|sent(?:\s*[:\-])?\s*(?:[₹$€£¥₩฿₱₫₺₽₦]|rs\.?|inr|usd|eur|gbp|aed|sar|sgd|aud|cad|jpy|chf|cny|krw|thb|myr|idr|php|vnd|try|zar|brl|mxn|sek|nok|dkk|pln|nzd|hkd|twd|kwd|qar|bhd|omr|egp|ngn|kes|pkr|bdt|lkr|npr|rm|rp|zł|kr|r\$)|payment\s+of|spent\s+on|spent\s+at|withdrawn|withdrawal|purchase\s+of|purchase\s+at|purchased|transferred\s+to(?!\s+you\b|\s+your\b)|trf\s+to)\b|upi/dr)"""
     )
 
     // Explicit user-account credit indicators — excludes generic "credited to <merchant>" and "credit card"
@@ -471,12 +542,12 @@ object TransactionNotificationParser {
 
     // Balances to strip before amount search so available balances are not mistaken for transaction amounts
     private val BALANCE_REGEX = Regex(
-        """(?i)\b(?:(?:total|available|avl\.?)\s+)*(?:bal(?:ance)?|a/c\s+bal)\s*(?:is|:|=|-|\s)\s*(?:([₹$€£]|Rs\.?|INR|USD|EUR|GBP|AED|SAR|SGD|AUD|CAD|JPY)\s*([\d,.]+)|([\d,.]+)\s*([₹$€£]|Rs\.?|INR|USD|EUR|GBP|AED|SAR|SGD|AUD|CAD|JPY))""",
+        """(?i)\b(?:(?:total|available|avl\.?)\s+)*(?:bal(?:ance)?|a/c\s+bal)\s*(?:is|:|=|-|\s)\s*(?:([₹$€£¥₩฿₱₫₺₽₦]|R\$|Rs\.?|INR|USD|EUR|GBP|AED|SAR|SGD|AUD|CAD|JPY|CHF|CNY|KRW|THB|MYR|IDR|PHP|VND|TRY|ZAR|BRL|MXN|SEK|NOK|DKK|PLN|NZD|HKD|TWD|KWD|QAR|BHD|OMR|EGP|NGN|KES|PKR|BDT|LKR|NPR|RM|Rp|zł|kr)\s*([\d,.]+)|([\d,.]+)\s*([₹$€£¥₩฿₱₫₺₽₦]|R\$|Rs\.?|INR|USD|EUR|GBP|AED|SAR|SGD|AUD|CAD|JPY|CHF|CNY|KRW|THB|MYR|IDR|PHP|VND|TRY|ZAR|BRL|MXN|SEK|NOK|DKK|PLN|NZD|HKD|TWD|KWD|QAR|BHD|OMR|EGP|NGN|KES|PKR|BDT|LKR|NPR|RM|Rp|zł|kr))""",
         RegexOption.IGNORE_CASE
     )
 
     private val BALANCE_SIMPLE_REGEX = Regex(
-        """(?i)\b(?:avl\.?\s*bal(?:ance)?|bal(?:ance)?)\s*[:=]\s*(?:[₹$€£]|Rs\.?|INR|USD|EUR|GBP|AED|SAR|SGD|AUD|CAD|JPY)?\s*[\d,.]+""",
+        """(?i)\b(?:avl\.?\s*bal(?:ance)?|bal(?:ance)?)\s*[:=]\s*(?:[₹$€£¥₩฿₱₫₺₽₦]|R\$|Rs\.?|INR|USD|EUR|GBP|AED|SAR|SGD|AUD|CAD|JPY|CHF|CNY|KRW|THB|MYR|IDR|PHP|VND|TRY|ZAR|BRL|MXN|SEK|NOK|DKK|PLN|NZD|HKD|TWD|KWD|QAR|BHD|OMR|EGP|NGN|KES|PKR|BDT|LKR|NPR|RM|Rp|zł|kr)?\s*[\d,.]+""",
         RegexOption.IGNORE_CASE
     )
 
@@ -486,11 +557,9 @@ object TransactionNotificationParser {
         RegexOption.IGNORE_CASE
     )
 
-    // Currency & Amount extraction pattern
-    // Supported currencies: ₹, Rs., Rs, INR, $, USD, €, EUR, £, GBP, AED, SAR, SGD, AUD, CAD, JPY
-    // Also matches numbers directly preceded by transaction verbs like "paid you 101.00", "sent you 101.00", or "sent 150.75 AED"
+    // Currency & Amount extraction pattern across Indian and global symbols/codes
     private val AMOUNT_PATTERN = Regex(
-        """(?i)(?:([₹$€£]|Rs\.?|INR|USD|EUR|GBP|AED|SAR|SGD|AUD|CAD|JPY)\s*(\d[\d,.]*)|\b(\d[\d,.]*)\s*([₹$€£]|Rs\.?|INR|USD|EUR|GBP|AED|SAR|SGD|AUD|CAD|JPY)|\b(?:paid|sent|received|credited|debited)\s+(?:you\s+)?(?:of\s+)?(?:for\s+)?(?:by\s+)?([₹$€£]|Rs\.?|INR|USD|EUR|GBP|AED|SAR|SGD|AUD|CAD|JPY)?\s*(\d[\d,.]*)\s*([₹$€£]|Rs\.?|INR|USD|EUR|GBP|AED|SAR|SGD|AUD|CAD|JPY)?)"""
+        """(?i)(?:([₹$€£¥₩฿₱₫₺₽₦]|R\$|Rs\.?|INR|USD|EUR|GBP|AED|SAR|SGD|AUD|CAD|JPY|CHF|CNY|KRW|THB|MYR|IDR|PHP|VND|TRY|ZAR|BRL|MXN|SEK|NOK|DKK|PLN|NZD|HKD|TWD|KWD|QAR|BHD|OMR|EGP|NGN|KES|PKR|BDT|LKR|NPR|RM|Rp|zł|kr)\s*(\d[\d,.]*)|\b(\d[\d,.]*)\s*([₹$€£¥₩฿₱₫₺₽₦]|R\$|Rs\.?|INR|USD|EUR|GBP|AED|SAR|SGD|AUD|CAD|JPY|CHF|CNY|KRW|THB|MYR|IDR|PHP|VND|TRY|ZAR|BRL|MXN|SEK|NOK|DKK|PLN|NZD|HKD|TWD|KWD|QAR|BHD|OMR|EGP|NGN|KES|PKR|BDT|LKR|NPR|RM|Rp|zł|kr)|\b(?:paid|sent|received|credited|debited)\s+(?:you\s+)?(?:of\s+)?(?:for\s+)?(?:by\s+)?([₹$€£¥₩฿₱₫₺₽₦]|R\$|Rs\.?|INR|USD|EUR|GBP|AED|SAR|SGD|AUD|CAD|JPY|CHF|CNY|KRW|THB|MYR|IDR|PHP|VND|TRY|ZAR|BRL|MXN|SEK|NOK|DKK|PLN|NZD|HKD|TWD|KWD|QAR|BHD|OMR|EGP|NGN|KES|PKR|BDT|LKR|NPR|RM|Rp|zł|kr)?\s*(\d[\d,.]*)\s*([₹$€£¥₩฿₱₫₺₽₦]|R\$|Rs\.?|INR|USD|EUR|GBP|AED|SAR|SGD|AUD|CAD|JPY|CHF|CNY|KRW|THB|MYR|IDR|PHP|VND|TRY|ZAR|BRL|MXN|SEK|NOK|DKK|PLN|NZD|HKD|TWD|KWD|QAR|BHD|OMR|EGP|NGN|KES|PKR|BDT|LKR|NPR|RM|Rp|zł|kr)?)"""
     )
 
     /**
@@ -713,7 +782,38 @@ object TransactionNotificationParser {
             upper == "SGD" -> Pair("SGD", "S$")
             upper == "AUD" -> Pair("AUD", "A$")
             upper == "CAD" -> Pair("CAD", "C$")
+            upper == "NZD" -> Pair("NZD", "NZ$")
+            upper == "HKD" -> Pair("HKD", "HK$")
+            upper == "TWD" -> Pair("TWD", "NT$")
             upper == "JPY" || upper == "¥" -> Pair("JPY", "¥")
+            upper == "CNY" || upper == "RMB" -> Pair("CNY", "¥")
+            upper == "KRW" || upper == "₩" -> Pair("KRW", "₩")
+            upper == "CHF" -> Pair("CHF", "CHF")
+            upper == "TRY" || upper == "₺" -> Pair("TRY", "₺")
+            upper == "BRL" || upper == "R$" -> Pair("BRL", "R$")
+            upper == "RUB" || upper == "₽" -> Pair("RUB", "₽")
+            upper == "UAH" || upper == "₴" -> Pair("UAH", "₴")
+            upper == "ZAR" -> Pair("ZAR", "R")
+            upper == "MXN" -> Pair("MXN", "Mex$")
+            upper == "SEK" -> Pair("SEK", "kr")
+            upper == "NOK" -> Pair("NOK", "kr")
+            upper == "DKK" -> Pair("DKK", "kr")
+            upper == "PLN" || upper == "ZŁ" -> Pair("PLN", "zł")
+            upper == "MYR" || upper == "RM" -> Pair("MYR", "RM")
+            upper == "IDR" || upper == "RP" -> Pair("IDR", "Rp")
+            upper == "THB" || upper == "฿" -> Pair("THB", "฿")
+            upper == "PHP" || upper == "₱" -> Pair("PHP", "₱")
+            upper == "VND" || upper == "₫" -> Pair("VND", "₫")
+            upper == "NGN" || upper == "₦" -> Pair("NGN", "₦")
+            upper == "KWD" -> Pair("KWD", "KD")
+            upper == "QAR" -> Pair("QAR", "﷼")
+            upper == "BHD" -> Pair("BHD", "BD")
+            upper == "OMR" -> Pair("OMR", "﷼")
+            upper == "EGP" -> Pair("EGP", "E£")
+            upper == "PKR" -> Pair("PKR", "₨")
+            upper == "BDT" || upper == "৳" -> Pair("BDT", "৳")
+            upper == "LKR" -> Pair("LKR", "Rs")
+            upper == "NPR" -> Pair("NPR", "रू")
             else -> Pair(upper.ifBlank { null }, raw.ifBlank { null })
         }
     }

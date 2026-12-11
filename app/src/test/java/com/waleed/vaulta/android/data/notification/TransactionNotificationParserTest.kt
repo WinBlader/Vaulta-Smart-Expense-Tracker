@@ -1,5 +1,6 @@
 package com.waleed.vaulta.android.data.notification
 
+import com.waleed.vaulta.android.data.CurrencyManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -1008,5 +1009,105 @@ class TransactionNotificationParserTest {
             "Duplicate alert with identical UTR within 24h must be suppressed",
             tracker.isDuplicate(295.0, "Income", utr = "111111111111", nowMs = t2Hours)
         )
+    }
+
+    // ============================================================
+    // 13. Strict Anti-Promo, International Banks/UPIs & 178 Currencies (v1.5.20)
+    // ============================================================
+
+    @Test
+    fun testPromotionalMoneyNotificationsAndSmsAreRejected() {
+        val promos = listOf(
+            Triple("com.google.android.apps.nbu.paisa.user", "Google Pay", "Get ₹100 cashback on your first UPI payment today!"),
+            Triple("com.phonepe.app", "PhonePe", "Unlock ₹250 reward on paying ₹500 via PhonePe Wallet"),
+            Triple("net.one97.paytm", "Paytm", "Congrats! You won ₹1,000 scratch card. Claim before expiry!"),
+            Triple("com.google.android.apps.messaging", "HDFCBK", "Congratulations! Pre-approved personal loan of ₹5,00,000 ready in A/c XX4321. Click link"),
+            Triple("com.google.android.apps.messaging", "ICICIB", "Your ICICI credit limit has been increased to ₹3,50,000. Upgrade now!"),
+            Triple("com.google.android.apps.messaging", "SBIINB", "Refer & earn ₹200 bonus for every friend you invite to YONO UPI!"),
+            Triple("com.google.android.gm", "ICICI Bank", "Special offer: Enjoy 20% off up to Rs. 500 on dining using your debit card"),
+            Triple("com.google.android.apps.messaging", "AXISBK", "Complete KYC immediately to unlock ₹1,500 voucher. EMI starting at Rs. 499")
+        )
+
+        for ((pkg, title, body) in promos) {
+            val result = TransactionNotificationParser.parse(
+                packageName = pkg,
+                title = title,
+                text = body
+            )
+            assertNull("Promotional money message must be rejected: $body", result)
+        }
+    }
+
+    @Test
+    fun testInternationalBankAndWalletNotificationsAreParsed() {
+        val chaseDebit = TransactionNotificationParser.parse(
+            packageName = "com.chase.sig.android",
+            title = "Chase Alert",
+            text = "You made a $42.50 purchase at Trader Joe's with card ending 8821"
+        )
+        assertNotNull(chaseDebit)
+        assertEquals("Expense", chaseDebit!!.type)
+        assertEquals(42.50, chaseDebit.amount, 0.01)
+        assertEquals("USD", chaseDebit.currencyCode)
+
+        val paypalCredit = TransactionNotificationParser.parse(
+            packageName = "com.paypal.android.p2pmobile",
+            title = "PayPal",
+            text = "You received $120.00 USD from Sarah Jenkins"
+        )
+        assertNotNull(paypalCredit)
+        assertEquals("Income", paypalCredit!!.type)
+        assertEquals(120.0, paypalCredit.amount, 0.01)
+        assertEquals("USD", paypalCredit.currencyCode)
+
+        val revolutSpend = TransactionNotificationParser.parse(
+            packageName = "com.revolut.revolut",
+            title = "Revolut",
+            text = "You spent €24.80 at Pret A Manger"
+        )
+        assertNotNull(revolutSpend)
+        assertEquals("Expense", revolutSpend!!.type)
+        assertEquals(24.80, revolutSpend.amount, 0.01)
+        assertEquals("EUR", revolutSpend.currencyCode)
+
+        val wiseSend = TransactionNotificationParser.parse(
+            packageName = "com.transferwise.android",
+            title = "Wise",
+            text = "You sent 150.75 AED to Emirates Airlines"
+        )
+        assertNotNull(wiseSend)
+        assertEquals("Expense", wiseSend!!.type)
+        assertEquals(150.75, wiseSend.amount, 0.01)
+        assertEquals("AED", wiseSend.currencyCode)
+
+        val hsbcUkCredit = TransactionNotificationParser.parse(
+            packageName = "com.barclays.android.barclaysmobilebanking",
+            title = "Barclays",
+            text = "£85.00 credited to your account from Acme Ltd"
+        )
+        assertNotNull(hsbcUkCredit)
+        assertEquals("Income", hsbcUkCredit!!.type)
+        assertEquals(85.0, hsbcUkCredit.amount, 0.01)
+        assertEquals("GBP", hsbcUkCredit.currencyCode)
+    }
+
+    @Test
+    fun testCurrencyManagerHas178UniqueCountryEntries() {
+        val list = CurrencyManager.supportedCurrencies
+        assertEquals("Supported currencies must contain 178 country options", 178, list.size)
+
+        val uniqueKeys = list.map { "${it.code}_${it.country}" }.toSet()
+        assertEquals("Every country currency entry must have a unique code+country key", 178, uniqueKeys.size)
+
+        // Spot check India and diverse international entries
+        assertTrue(list.any { it.code == "INR" && it.symbol == "₹" && it.country == "India" })
+        assertTrue(list.any { it.code == "USD" && it.symbol == "$" && it.country == "United States" })
+        assertTrue(list.any { it.code == "EUR" && it.symbol == "€" && it.country == "Germany" })
+        assertTrue(list.any { it.code == "GBP" && it.symbol == "£" && it.country == "United Kingdom" })
+        assertTrue(list.any { it.code == "JPY" && it.symbol == "¥" && it.country == "Japan" })
+        assertTrue(list.any { it.code == "AED" && it.country == "United Arab Emirates" })
+        assertTrue(list.any { it.code == "SAR" && it.country == "Saudi Arabia" })
+        assertTrue(list.any { it.code == "NGN" && it.country == "Nigeria" })
+        assertTrue(list.any { it.code == "BRL" && it.country == "Brazil" })
     }
 }

@@ -45,7 +45,7 @@
 ### 1. 💸 Expense, Income & Balance Tracking
 - **Fast Cash Flow Entry:** Dedicated entry screens for expenses and income with quick category presets, custom merchant/project titles, optional notes, and date selection.
 - **Total & Opening Balance Control:** View live net balance computed across opening balance, income, expenses, and settled/pending credit obligations without distorting monthly spending analytics.
-- **Multi-Currency Support:** Switch display currencies cleanly from profile settings.
+- **Multi-Currency Support (178 Countries):** Switch seamlessly across **178 country currency options** (spanning Rupee, Dollar, Pound, Riyal, Dirham, Dinar, Euro, and local regional currencies) with instant country/code search from profile settings.
 - **Safe Editing & Deletion:** Inspect full details, edit any record in place, or delete via swipe or long-press menu with confirmation dialogs and instant Undo support.
 
 ### 2. 🤝 Split Bills & Shared Credit / Owe Ledger
@@ -55,8 +55,8 @@
 - **Flexible Settlements:** Settle individual entries, settle entire split groups in one tap, or apply custom partial settlement amounts.
 
 ### 3. ⚡ On-Device Smart UPI, Bank & Email Alert Auto-Detection
-- **Opt-In Multi-Channel Alert Parsing:** Uses Android's `NotificationListenerService` (with zero `READ_SMS`, `RECEIVE_SMS`, or `GET_ACCOUNTS` permissions) when enabled by the user to capture both micro-transactions (`₹1`–`₹500`) and standard payments across **UPI apps** (Google Pay, PhonePe, Paytm, BHIM, CRED, Amazon Pay, WhatsApp Pay), **banking apps** (iMobile Pay, YONO, Axis, HDFC, Kotak, J&K Bank), **system SMS apps**, and **verified bank transaction email alerts** (Gmail, Outlook, Yahoo, Samsung Email, ProtonMail)—including dual-keyword debits (`"debited ... and credited to merchant"`) and credit card spends.
-- **Cross-Channel Deduplication & Noise Filtering:** Uses serialized `Mutex`-guarded notification processing, `FLAG_GROUP_SUMMARY` filtering, 24-hour UTR/reference matching, a rolling 5-minute amount+type cache, and a secondary 5-minute RoomDB duplicate guard to prevent duplicate logs across SMS, UPI push, and bank email alerts (while strictly ignoring personal chats/emails, OTPs, e-statements, payment requests, bill reminders, failed alerts, and promotional spam).
+- **Opt-In Global & Indian Multi-Channel Alert Parsing:** Uses Android's `NotificationListenerService` (with zero `READ_SMS`, `RECEIVE_SMS`, or `GET_ACCOUNTS` permissions) when enabled by the user to capture both micro-transactions (`₹1`–`₹500`) and standard multi-currency payments across **Indian & international UPI/payment apps** (Google Pay, Google Wallet, PhonePe, Paytm, BHIM, CRED, Amazon Pay, WhatsApp Pay, PayPal, Venmo, Cash App, Revolut, Wise, Monzo, Alipay, GrabPay, M-Pesa, etc.), **Indian & global banking apps** (iMobile Pay, YONO, Axis, HDFC, Kotak, Union Bank, J&K Bank, Chase, BofA, Citi, Barclays, HSBC, Emirates NBD, DBS, etc.), **system SMS apps**, and **verified bank transaction email alerts** (Gmail, Outlook, Yahoo, Samsung Email, ProtonMail)—including dual-keyword debits (`"debited ... and credited to merchant"`) and card spends.
+- **Cross-Channel Deduplication & Strict Promo Filtering:** Uses serialized `Mutex`-guarded notification processing, `FLAG_GROUP_SUMMARY` filtering, 24-hour UTR/reference matching, a rolling 5-minute amount+type cache, and a secondary 5-minute RoomDB duplicate guard to prevent duplicate logs across SMS, UPI push, and bank email alerts—while strictly discarding OTPs, e-statements, payment requests, bill reminders, failed alerts, personal chats/emails, and **promotional money spam** (cashback lures, win/earn offers, pre-approved loans, credit limit bumps, vouchers, coupons, and KYC promos).
 - **Private On-Device Processing:** Raw notification content is parsed locally in memory and is never saved or uploaded.
 
 ### 4. 📊 Analytics, Monthly Budgets & Money Recap

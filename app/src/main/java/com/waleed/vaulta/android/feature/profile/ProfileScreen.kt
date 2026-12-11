@@ -1535,15 +1535,17 @@ fun CurrencySelectionDialog(
 
     val categories = listOf("All", "Dollar", "Rupee", "Pound", "Riyal", "Euro", "Dirham", "Dinar", "Other")
 
-    val filteredList = CurrencyManager.supportedCurrencies.filter { currency ->
-        val matchesCategory = selectedCategory == "All" || currency.category.equals(selectedCategory, ignoreCase = true)
-        val query = searchQuery.trim().lowercase()
-        val matchesSearch = query.isEmpty() ||
-                currency.name.lowercase().contains(query) ||
-                currency.code.lowercase().contains(query) ||
-                currency.symbol.lowercase().contains(query) ||
-                currency.country.lowercase().contains(query)
-        matchesCategory && matchesSearch
+    val filteredList = remember(searchQuery, selectedCategory) {
+        CurrencyManager.supportedCurrencies.filter { currency ->
+            val matchesCategory = selectedCategory == "All" || currency.category.equals(selectedCategory, ignoreCase = true)
+            val query = searchQuery.trim().lowercase()
+            val matchesSearch = query.isEmpty() ||
+                    currency.name.lowercase().contains(query) ||
+                    currency.code.lowercase().contains(query) ||
+                    currency.symbol.lowercase().contains(query) ||
+                    currency.country.lowercase().contains(query)
+            matchesCategory && matchesSearch
+        }
     }
 
     Dialog(
@@ -1670,8 +1672,11 @@ fun CurrencySelectionDialog(
                             .weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(filteredList, key = { it.code }) { item ->
-                            val isSelected = item.code == currentCurrency.code
+                        items(filteredList, key = { "${it.code}_${it.country}" }) { item ->
+                            val isSelected = item.code == currentCurrency.code && (
+                                item.country.equals(currentCurrency.country, ignoreCase = true) ||
+                                CurrencyManager.supportedCurrencies.firstOrNull { it.code == currentCurrency.code } == item
+                            )
                             CurrencyListItem(
                                 item = item,
                                 isSelected = isSelected,
