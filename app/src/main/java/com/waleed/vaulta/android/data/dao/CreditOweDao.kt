@@ -42,7 +42,7 @@ interface CreditOweDao {
     @Query("DELETE FROM credit_owe WHERE id = :id")
     suspend fun deleteCreditOweById(id: String)
 
-    @Query("DELETE FROM credit_owe WHERE user_id = :userId")
+    @Query("DELETE FROM credit_owe WHERE user_id = :userId OR counterparty_id = :userId")
     suspend fun deleteCreditOweForUser(userId: String)
 
     @Query("SELECT * FROM credit_owe WHERE is_synced = 0")

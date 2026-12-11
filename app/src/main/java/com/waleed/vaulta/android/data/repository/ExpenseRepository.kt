@@ -1387,13 +1387,27 @@ class ExpenseRepositoryImpl @Inject constructor(
         try {
             stopRealtimeLedgerSync()
             val userKey = sessionManager.getCurrentUserKey()
+            val userEmail = sessionManager.currentUser.value?.email?.trim().orEmpty()
             dao.deleteExpensesForUser(userKey)
             sharedSplitDao.deleteSharedSplitsForUser(userKey)
             creditOweDao.deleteCreditOweForUser(userKey)
             moneyRecapDao.deleteMoneyRecapsForUser(userKey)
             userBalanceDao.deleteForUser(userKey)
+            if (userEmail.isNotBlank() && userEmail != userKey) {
+                dao.deleteExpensesForUser(userEmail)
+                sharedSplitDao.deleteSharedSplitsForUser(userEmail)
+                creditOweDao.deleteCreditOweForUser(userEmail)
+                moneyRecapDao.deleteMoneyRecapsForUser(userEmail)
+                userBalanceDao.deleteForUser(userEmail)
+            }
             budgetManager.resetBudgetForUser(userKey)
             sessionManager.setInitialBalance(0.0, userKey)
+
+            creatorNameCache.clear()
+            resolvedProfileCache.clear()
+            recentInsertTimestamps.clear()
+            autoTxnDedupPrefs?.edit()?.clear()?.apply()
+            creatorPrefs?.edit()?.clear()?.apply()
 
             if (SupabaseClientProvider.isConfigured() && userKey != "guest" && userKey.isNotBlank()) {
                 val authUid = ensureAuthenticatedSession()
@@ -1406,13 +1420,25 @@ class ExpenseRepositoryImpl @Inject constructor(
                                 eq("user_id", authUid)
                             }
                         }
-                        // 2. Delete all remote money recaps for this user
+                        // 2. Delete all remote credit_owe entries created by this user
+                        try {
+                            client.from("credit_owe").delete {
+                                filter { eq("user_id", authUid) }
+                            }
+                        } catch (_: Exception) {}
+                        // 3. Delete all remote shared_splits created by this user
+                        try {
+                            client.from("shared_splits").delete {
+                                filter { eq("creator_id", authUid) }
+                            }
+                        } catch (_: Exception) {}
+                        // 4. Delete all remote money recaps for this user
                         try {
                             client.from("money_recaps").delete {
                                 filter { eq("user_id", authUid) }
                             }
                         } catch (_: Exception) {}
-                        // 3. Reset monthly_budget = 0.0, initial_balance = 0.0, current_balance = 0.0 in public.profiles
+                        // 5. Reset monthly_budget = 0.0, initial_balance = 0.0, current_balance = 0.0 in public.profiles
                         client.from("profiles").update(mapOf("monthly_budget" to 0.0, "initial_balance" to 0.0, "current_balance" to 0.0)) {
                             filter {
                                 eq("id", authUid)
