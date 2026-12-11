@@ -145,7 +145,8 @@ fun NavHostScreen(
         VaultaSnackbarHost(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = if (bottomBarVisibility) 74.dp else 24.dp)
+                .navigationBarsPadding()
+                .padding(bottom = if (bottomBarVisibility) 74.dp else 16.dp)
                 .zIndex(999f)
         )
     }

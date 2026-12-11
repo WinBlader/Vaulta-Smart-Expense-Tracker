@@ -137,17 +137,17 @@ Vaulta follows **MVVM (Model-View-ViewModel)** with repository-backed **Unidirec
 
 | Component | Technology | Details |
 |---|---|---|
-| **Language & Async** | [Kotlin](https://kotlinlang.org/) | Native Android development with Coroutines, `StateFlow` & lifecycle-aware collectors |
-| **UI Toolkit** | [Jetpack Compose BOM](https://developer.android.com/jetpack/compose) | Declarative Material 3 UI (`2024.06.00`) with `collectAsStateWithLifecycle()` |
+| **Language & Async** | [Kotlin](https://kotlinlang.org/) | `2.2.10` (AGP built-in Kotlin) with Coroutines, `StateFlow` & lifecycle-aware collectors |
+| **UI Toolkit** | [Jetpack Compose BOM](https://developer.android.com/jetpack/compose) | Declarative Material 3 UI (`2024.06.00`) with Android 15+ edge-to-edge & `collectAsStateWithLifecycle()` |
 | **Architecture** | MVVM & Clean Repository | Hilt-injected repositories, unidirectional data flow & `Mutex` write guards |
-| **Local Database** | [Room Database](https://developer.android.com/training/data-storage/room) | `2.6.1` offline-first SQLite (`v10`) with non-destructive migrations & sync outbox tracking |
+| **Local Database** | [Room Database](https://developer.android.com/training/data-storage/room) | `2.8.4` offline-first SQLite (`v10`) with non-destructive migrations & sync outbox tracking |
 | **Cloud Backend** | [Supabase Kotlin](https://supabase.com/) | `3.0.0` Auth, PostgreSQL storage, Realtime sync, triggers, RPCs & Row Level Security |
 | **Background Sync** | AndroidX WorkManager | Network-aware cloud synchronization (`CloudSyncWorker`) |
-| **Dependency Injection** | [Dagger Hilt](https://dagger.dev/hilt/) | `2.51` modular DI across database, auth, and repositories |
+| **Dependency Injection** | [Dagger Hilt](https://dagger.dev/hilt/) | `2.59.2` modular DI across database, auth, and repositories |
 | **Google Sign-In** | [AndroidX Credentials](https://developer.android.com/training/sign-in/credential-manager) | `1.3.0` Google ID integration via Credential Manager |
 | **Charts** | [MPAndroidChart](https://github.com/PhilJay/MPAndroidChart) | `v3.1.0` interactive line charts for Expenses, Income, and Credit/Owe |
 | **Document Export** | `PdfDocument` & `MediaStore` | Vector PDF & recycled `RGB_565` PNG receipts/statements saved to `Downloads/Vaulta/` |
-| **Build Optimization** | R8 & Resource Shrinking | Release minification (`isMinifyEnabled`) and resource shrinking (`isShrinkResources`) |
+| **Build Optimization** | AGP 9.0.1 & R8 Shrinking | Gradle `9.1.0`, AGP `9.0.1` R8 release minification (`isMinifyEnabled`) & resource shrinking |
 
 ---
 

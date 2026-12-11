@@ -2,10 +2,9 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.androidApplication)
-    alias(libs.plugins.jetbrainsKotlinAndroid)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.kotlinx.serialization)
-    kotlin("kapt")
+    alias(libs.plugins.legacyKapt)
     alias(libs.plugins.dagger.hilt)
 }
 
@@ -27,8 +26,8 @@ android {
         applicationId = "com.waleed.vaulta.android"
         minSdk = 24
         targetSdk = 36
-        versionCode = 40
-        versionName = "1.5.21"
+        versionCode = 41
+        versionName = "1.5.22"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -54,9 +53,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8
-    }
-    kotlinOptions {
-        jvmTarget = "1.8"
     }
     buildFeatures {
         compose = true
@@ -95,7 +91,7 @@ dependencies {
     implementation(libs.compose.navigation)
     implementation(libs.dagger.hilt.compose)
     implementation("androidx.compose.foundation:foundation")
-    val room_version = "2.6.1"
+    val room_version = "2.8.4"
     implementation("androidx.room:room-runtime:$room_version")
     kapt("androidx.room:room-compiler:$room_version")
     implementation("androidx.room:room-ktx:$room_version")
@@ -120,4 +116,10 @@ dependencies {
 
 tasks.matching { it.name.contains("VersionControlInfo", ignoreCase = true) }.configureEach {
     doNotTrackState("Disable state tracking for git reparse points on Windows")
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
+    }
 }
