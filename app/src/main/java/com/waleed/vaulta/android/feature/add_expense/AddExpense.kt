@@ -35,7 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -82,8 +82,8 @@ fun AddExpense(
     viewModel: AddExpenseViewModel = hiltViewModel()
 ) {
     val menuExpanded = remember { mutableStateOf(false) }
-    val isVmSubmitting by viewModel.isSubmittingState.collectAsState()
-    val submitFailureNonce by viewModel.submitFailureNonce.collectAsState()
+    val isVmSubmitting by viewModel.isSubmittingState.collectAsStateWithLifecycle()
+    val submitFailureNonce by viewModel.submitFailureNonce.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
         viewModel.navigationEvent.collect { event ->
             when (event) {
@@ -333,7 +333,7 @@ fun DataForm(
         }
         Spacer(modifier = Modifier.size(24.dp))
         TitleComponent("amount")
-        val currentCurrency = CurrencyManager.selectedCurrency.collectAsState().value
+        val currentCurrency = CurrencyManager.selectedCurrency.collectAsStateWithLifecycle().value
         val symbolPrefix = if (currentCurrency.symbol.any { ch -> ch.isLetter() }) "${currentCurrency.symbol} " else currentCurrency.symbol
 
         OutlinedTextField(

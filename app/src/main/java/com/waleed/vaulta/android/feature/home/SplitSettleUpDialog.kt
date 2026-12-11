@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,7 +43,7 @@ fun SplitSettleUpDialog(
     onSettleCustom: (selectedSplits: List<SharedSplitEntity>, customAmounts: Map<String, Double>) -> Unit
 ) {
     var mode by remember { mutableStateOf("ALL") } // "ALL" or "CUSTOM"
-    val currentCurrency = CurrencyManager.selectedCurrency.collectAsState().value
+    val currentCurrency = CurrencyManager.selectedCurrency.collectAsStateWithLifecycle().value
 
     // For Custom mode:
     var selectedIds by remember { mutableStateOf(pendingSplits.map { it.id }.toSet()) }
@@ -297,7 +298,7 @@ fun SplitDetailsEditDialog(
     onOpenSettleDialog: () -> Unit,
     onDelete: (() -> Unit)? = null
 ) {
-    val currentCurrency = CurrencyManager.selectedCurrency.collectAsState().value
+    val currentCurrency = CurrencyManager.selectedCurrency.collectAsStateWithLifecycle().value
     val isCreator = targetSplit.creatorId == currentUserId || targetSplit.creatorId.isBlank()
     val isPending = targetSplit.status.equals("PENDING", ignoreCase = true)
 

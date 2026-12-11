@@ -36,7 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,16 +93,16 @@ fun ProfileScreen(
     navController: NavController,
     viewModel: ProfileViewModel = hiltViewModel()
 ) {
-    val user by viewModel.user.collectAsState()
-    val uiState by viewModel.uiState.collectAsState()
-    val expenses by viewModel.expenses.collectAsState()
-    val currentThemeMode by viewModel.themeMode.collectAsState()
-    val currentCurrency by viewModel.selectedCurrency.collectAsState()
-    val isAutoDetectEnabled by viewModel.isAutoDetectEnabled.collectAsState()
-    val isNotificationAccessGranted by viewModel.isNotificationAccessGranted.collectAsState()
-    val isServiceConnected by viewModel.isServiceConnected.collectAsState()
-    val isIgnoringBatteryOptimizations by viewModel.isIgnoringBatteryOptimizations.collectAsState()
-    val isSearchable by viewModel.isSearchable.collectAsState()
+    val user by viewModel.user.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val expenses by viewModel.expenses.collectAsStateWithLifecycle()
+    val currentThemeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val currentCurrency by viewModel.selectedCurrency.collectAsStateWithLifecycle()
+    val isAutoDetectEnabled by viewModel.isAutoDetectEnabled.collectAsStateWithLifecycle()
+    val isNotificationAccessGranted by viewModel.isNotificationAccessGranted.collectAsStateWithLifecycle()
+    val isServiceConnected by viewModel.isServiceConnected.collectAsStateWithLifecycle()
+    val isIgnoringBatteryOptimizations by viewModel.isIgnoringBatteryOptimizations.collectAsStateWithLifecycle()
+    val isSearchable by viewModel.isSearchable.collectAsStateWithLifecycle()
     var showCurrencyDialog by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
 

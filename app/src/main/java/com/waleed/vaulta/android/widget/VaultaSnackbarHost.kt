@@ -25,9 +25,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,19 +82,23 @@ object VaultaSnackbarController {
 fun VaultaSnackbarHost(
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val message by VaultaSnackbarController.currentMessage.collectAsState()
+    val context = LocalContext.current.applicationContext
+    val message by VaultaSnackbarController.currentMessage.collectAsStateWithLifecycle()
 
-    // Safely load the application icon as a rasterized ImageBitmap
-    // Avoids IllegalArgumentException thrown by Compose when painterResource encounters adaptive-icon XMLs
+    // Safely load a bounded 96x96 icon bitmap to minimize Compose bitmap RSS memory
     val appIconBitmap: ImageBitmap? = remember(context) {
         try {
             val drawable = context.packageManager.getApplicationIcon(context.packageName)
             val bmp = if (drawable is BitmapDrawable && drawable.bitmap != null) {
-                drawable.bitmap
+                val raw = drawable.bitmap
+                if (raw.width > 96 || raw.height > 96) {
+                    Bitmap.createScaledBitmap(raw, 96, 96, true)
+                } else {
+                    raw
+                }
             } else {
-                val width = drawable.intrinsicWidth.takeIf { it > 0 } ?: 96
-                val height = drawable.intrinsicHeight.takeIf { it > 0 } ?: 96
+                val width = (drawable.intrinsicWidth.takeIf { it > 0 } ?: 96).coerceAtMost(96)
+                val height = (drawable.intrinsicHeight.takeIf { it > 0 } ?: 96).coerceAtMost(96)
                 val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bitmap)
                 drawable.setBounds(0, 0, canvas.width, canvas.height)

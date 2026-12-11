@@ -40,7 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,15 +94,15 @@ fun StatsScreen(
     navController: NavController,
     viewModel: StatsViewModel = hiltViewModel()
 ) {
-    val selectedType by viewModel.selectedType.collectAsState()
-    val rawSummaries by viewModel.entries.collectAsState()
-    val topExpense by viewModel.topEntries.collectAsState()
+    val selectedType by viewModel.selectedType.collectAsStateWithLifecycle()
+    val rawSummaries by viewModel.entries.collectAsStateWithLifecycle()
+    val topExpense by viewModel.topEntries.collectAsStateWithLifecycle()
     val chartData = viewModel.getChartData(rawSummaries)
 
     val scope = rememberCoroutineScope()
-    val currentUser by viewModel.currentUser.collectAsState()
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val currentUserId = currentUser?.id ?: ""
-    val currentCurrency by CurrencyManager.selectedCurrency.collectAsState()
+    val currentCurrency by CurrencyManager.selectedCurrency.collectAsStateWithLifecycle()
     var pendingDeleteExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
     var selectedItemForReceipt by remember { mutableStateOf<ExpenseEntity?>(null) }
     var editingCreditOweEntity by remember { mutableStateOf<com.waleed.vaulta.android.data.model.CreditOweEntity?>(null) }

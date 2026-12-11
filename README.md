@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://play.google.com/store/apps/details?id=com.waleed.vaulta.android"><img src="https://img.shields.io/badge/Google%20Play-Download-00C853?style=for-the-badge&logo=google-play&logoColor=white" alt="Google Play"/></a>
   <a href="https://kotlinlang.org/"><img src="https://img.shields.io/badge/Kotlin-Android-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin"/></a>
   <a href="https://developer.android.com/jetpack/compose"><img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=for-the-badge&logo=android&logoColor=white" alt="Jetpack Compose"/></a>
   <a href="https://developer.android.com/training/data-storage/room"><img src="https://img.shields.io/badge/Room%20DB-Offline--First-3DDC84?style=for-the-badge&logo=sqlite&logoColor=white" alt="Room Database"/></a>
@@ -35,7 +36,7 @@
 
 ## 📱 About Vaulta
 
-**Vaulta** (`com.waleed.vaulta.android`) is a privacy-focused personal finance application for Android. Built around an **offline-first architecture**, it works seamlessly with or without an internet connection—allowing you to track daily expenses and income, manage monthly budgets, split group bills, track money lent or borrowed, analyze spending trends, auto-log SMS, UPI app, banking app, and bank transaction email alerts on-device, and export formatted PDF/PNG receipts and statements.
+**Vaulta** (`com.waleed.vaulta.android`) is a privacy-focused personal finance application for Android available on [Google Play](https://play.google.com/store/apps/details?id=com.waleed.vaulta.android). Built around an **offline-first architecture**, it works seamlessly with or without an internet connection—allowing you to track daily expenses and income, manage monthly budgets, split group bills, track money lent or borrowed, analyze spending trends, auto-log SMS, UPI app, banking app, and bank transaction email alerts on-device, and export formatted PDF/PNG receipts and statements.
 
 ---
 
@@ -55,7 +56,7 @@
 
 ### 3. ⚡ On-Device Smart UPI, Bank & Email Alert Auto-Detection
 - **Opt-In Multi-Channel Alert Parsing:** Uses Android's `NotificationListenerService` (with zero `READ_SMS`, `RECEIVE_SMS`, or `GET_ACCOUNTS` permissions) when enabled by the user to capture both micro-transactions (`₹1`–`₹500`) and standard payments across **UPI apps** (Google Pay, PhonePe, Paytm, BHIM, CRED, Amazon Pay, WhatsApp Pay), **banking apps** (iMobile Pay, YONO, Axis, HDFC, Kotak, J&K Bank), **system SMS apps**, and **verified bank transaction email alerts** (Gmail, Outlook, Yahoo, Samsung Email, ProtonMail)—including dual-keyword debits (`"debited ... and credited to merchant"`) and credit card spends.
-- **Cross-Channel Deduplication & Noise Filtering (v1.5.17):** Uses serialized `Mutex`-guarded notification processing, `FLAG_GROUP_SUMMARY` filtering, 24-hour UTR/reference matching, a rolling 5-minute amount+type channel-agnostic cache, and a secondary 5-minute RoomDB duplicate safety guard to prevent duplicate logs across SMS, UPI push, and bank email alerts (while strictly ignoring personal chats/emails, OTPs, e-statements, payment requests, bill reminders, failed alerts, and promotional spam).
+- **Cross-Channel Deduplication & Noise Filtering:** Uses serialized `Mutex`-guarded notification processing, `FLAG_GROUP_SUMMARY` filtering, 24-hour UTR/reference matching, a rolling 5-minute amount+type cache, and a secondary 5-minute RoomDB duplicate guard to prevent duplicate logs across SMS, UPI push, and bank email alerts (while strictly ignoring personal chats/emails, OTPs, e-statements, payment requests, bill reminders, failed alerts, and promotional spam).
 - **Private On-Device Processing:** Raw notification content is parsed locally in memory and is never saved or uploaded.
 
 ### 4. 📊 Analytics, Monthly Budgets & Money Recap
@@ -136,15 +137,17 @@ Vaulta follows **MVVM (Model-View-ViewModel)** with repository-backed **Unidirec
 
 | Component | Technology | Details |
 |---|---|---|
-| **Language** | [Kotlin](https://kotlinlang.org/) | Native Android development with Coroutines & Flow |
-| **UI Toolkit** | [Jetpack Compose BOM](https://developer.android.com/jetpack/compose) | Declarative UI with Material 3 (`2024.06.00`) |
+| **Language & Async** | [Kotlin](https://kotlinlang.org/) | Native Android development with Coroutines, `StateFlow` & lifecycle-aware collectors |
+| **UI Toolkit** | [Jetpack Compose BOM](https://developer.android.com/jetpack/compose) | Declarative Material 3 UI (`2024.06.00`) with `collectAsStateWithLifecycle()` |
+| **Architecture** | MVVM & Clean Repository | Hilt-injected repositories, unidirectional data flow & `Mutex` write guards |
 | **Local Database** | [Room Database](https://developer.android.com/training/data-storage/room) | `2.6.1` offline-first SQLite (`v10`) with non-destructive migrations & sync outbox tracking |
 | **Cloud Backend** | [Supabase Kotlin](https://supabase.com/) | `3.0.0` Auth, PostgreSQL storage, Realtime sync, triggers, RPCs & Row Level Security |
 | **Background Sync** | AndroidX WorkManager | Network-aware cloud synchronization (`CloudSyncWorker`) |
 | **Dependency Injection** | [Dagger Hilt](https://dagger.dev/hilt/) | `2.51` modular DI across database, auth, and repositories |
 | **Google Sign-In** | [AndroidX Credentials](https://developer.android.com/training/sign-in/credential-manager) | `1.3.0` Google ID integration via Credential Manager |
 | **Charts** | [MPAndroidChart](https://github.com/PhilJay/MPAndroidChart) | `v3.1.0` interactive line charts for Expenses, Income, and Credit/Owe |
-| **Document Export** | `PdfDocument` & `MediaStore` | Vector PDF & PNG receipts/statements saved to `Downloads/Vaulta/` |
+| **Document Export** | `PdfDocument` & `MediaStore` | Vector PDF & recycled `RGB_565` PNG receipts/statements saved to `Downloads/Vaulta/` |
+| **Build Optimization** | R8 & Resource Shrinking | Release minification (`isMinifyEnabled`) and resource shrinking (`isShrinkResources`) |
 
 ---
 
@@ -228,10 +231,12 @@ Vaulta-Smart-Expense-Tracker/
 3. **Optional Cloud Backend Setup:**
    If connecting your own Supabase project, run [`SUPABASE_SETUP.sql`](SUPABASE_SETUP.sql) in the Supabase SQL Editor to configure tables, Row Level Security policies, and lookup/cleanup RPC functions.
 
-4. **Build & Test:**
-   ```bash
-   ./gradlew testDebugUnitTest assembleDebug
-   ```
+4. **Install from Google Play or Build Locally:**
+   - **Google Play:** [Install Vaulta on Google Play](https://play.google.com/store/apps/details?id=com.waleed.vaulta.android)
+   - **Local Build & Test:**
+     ```bash
+     ./gradlew testDebugUnitTest assembleDebug assembleRelease
+     ```
 
 5. **Run on Device or Emulator:**
    Open the project in Android Studio and click **Run ▶**.

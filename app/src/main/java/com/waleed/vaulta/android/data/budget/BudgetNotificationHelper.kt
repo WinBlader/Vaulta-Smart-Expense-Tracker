@@ -80,7 +80,7 @@ class BudgetNotificationHelper @Inject constructor(
      */
     private fun getVaultaAppIconBitmap(): Bitmap? {
         return try {
-            val size = 192
+            val size = 96
             val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
 
@@ -93,7 +93,7 @@ class BudgetNotificationHelper @Inject constructor(
             fg?.draw(canvas)
 
             bitmap
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }

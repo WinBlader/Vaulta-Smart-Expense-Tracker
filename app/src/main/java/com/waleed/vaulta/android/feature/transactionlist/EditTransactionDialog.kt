@@ -37,7 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,7 +84,7 @@ fun EditTransactionDialog(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember(item) { mutableStateOf(false) }
 
-    val currentCurrency by CurrencyManager.selectedCurrency.collectAsState()
+    val currentCurrency by CurrencyManager.selectedCurrency.collectAsStateWithLifecycle()
 
     val incomePresets = listOf("Salary", "Freelance", "Investments", "Bonus", "Rental Income", "Gifts", "Other Income")
     val expensePresets = listOf("Grocery", "Food", "Rent", "Shopping", "Transport", "Utilities", "Entertainment", "Healthcare", "Other Expenses")

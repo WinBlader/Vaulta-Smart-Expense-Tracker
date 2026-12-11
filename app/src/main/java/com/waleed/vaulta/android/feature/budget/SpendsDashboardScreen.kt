@@ -40,7 +40,7 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,8 +97,8 @@ fun SpendsDashboardScreen(
     navController: NavController,
     viewModel: SpendsDashboardViewModel = hiltViewModel()
 ) {
-    val expenses by viewModel.expenses.collectAsState(initial = emptyList())
-    val monthlyBudget by viewModel.monthlyBudget.collectAsState()
+    val expenses by viewModel.expenses.collectAsStateWithLifecycle(initialValue = emptyList())
+    val monthlyBudget by viewModel.monthlyBudget.collectAsStateWithLifecycle()
 
     var showSetBudgetDialog by remember { mutableStateOf(false) }
 

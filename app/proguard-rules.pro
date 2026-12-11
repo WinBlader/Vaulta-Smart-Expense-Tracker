@@ -1,73 +1,83 @@
 # ============================================================================
-# ProGuard / R8 Configuration for Vaulta (com.waleed.vaulta.android)
+# ProGuard / R8 Optimization & Minimal Keep Rules for Vaulta (com.waleed.vaulta.android)
+# Target: >25% DEX optimization & shrinking while preserving reflection entry points
 # ============================================================================
 
-# Preserve line numbers for stack trace de-obfuscation in Play Console
+# Preserve source file & line numbers for Play Console crash de-obfuscation
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
-# --- Room Database ---
--keep class * extends androidx.room.RoomDatabase
--keep @androidx.room.Entity class *
--dontwarn androidx.room.paging.**
--keepclassmembers class * extends androidx.room.RoomDatabase {
-    public abstract <methods>;
+# Strip verbose debug logging in release builds to shrink DEX and reduce runtime overhead
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
 }
 
-# --- Dagger / Hilt ---
--keep class * extends dagger.hilt.**
--keep class *_HiltModules* { *; }
--keep class dagger.hilt.** { *; }
--keep interface dagger.hilt.** { *; }
--dontwarn dagger.hilt.**
+# --- Kotlin / Reflection / Annotations / Parcelables ---
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keepclassmembers class * implements android.os.Parcelable {
+    public static final ** CREATOR;
+}
 
-# --- Kotlinx Serialization ---
--keepattributes *Annotation*,InnerClasses
+# --- Room Database (entities, DAOs, and Database subclass) ---
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }
+-dontwarn androidx.room.paging.**
+
+# --- Dagger Hilt & EntryPoints ---
+# Keep custom @EntryPoint interfaces used by NotificationListenerService & WorkManager
+-keep interface com.waleed.vaulta.android.data.notification.VaultaNotificationListenerService$ListenerEntryPoint { *; }
+-keep interface com.waleed.vaulta.android.data.sync.CloudSyncWorker$SyncWorkerEntryPoint { *; }
+-keep class * extends androidx.work.CoroutineWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class com.waleed.vaulta.android.data.notification.VaultaNotificationListenerService
+
+# --- Kotlinx Serialization & App DTOs ---
+# Keep only @Serializable DTOs & Entities (not UI/ViewModel classes) so R8 optimizes remaining app code
 -dontnote kotlinx.serialization.SerializationKt
+-keepattributes RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
+-keep @kotlinx.serialization.Serializable class com.waleed.vaulta.android.data.model.** { *; }
+-keepclassmembers @kotlinx.serialization.Serializable class com.waleed.vaulta.android.data.model.** {
+    *** Companion;
+    *;
+}
+-keepclassmembers class com.waleed.vaulta.android.data.model.**$Companion {
+    public kotlinx.serialization.KSerializer serializer(...);
+}
 -keepclassmembers class * {
     @kotlinx.serialization.SerialName <fields>;
 }
--keepclassmembers class * {
-    @kotlinx.serialization.Serializable <fields>;
-}
--keepclassmembers class **$Companion {
-    public kotlinx.serialization.KSerializer serializer();
-}
--keepclasseswithmembers class * {
-    public static final **$Companion Companion;
-}
--keep class kotlinx.serialization.** { *; }
 -dontwarn kotlinx.serialization.**
 
-# --- Kotlin Coroutines ---
--keepclassmembernames class kotlinx.coroutines.internal.MainDispatcherFactory {
-    java.lang.String getLoadPriority();
-    kotlinx.coroutines.MainCoroutineDispatcher createDispatcher(java.util.List);
+# --- Supabase / Ktor / OkHttp (allow R8 to strip unused Ktor engines/features) ---
+-keepclassmembers class io.github.jan.supabase.** {
+    @kotlinx.serialization.SerialName <fields>;
 }
--keep class kotlinx.coroutines.android.AndroidDispatcherFactory { *; }
--keep class kotlinx.coroutines.android.AndroidExceptionPreHandler { *; }
--keepclassmembers class kotlinx.coroutines.** { *; }
-
-# --- MPAndroidChart ---
--keep class com.github.mikephil.charting.** { *; }
--dontwarn com.github.mikephil.charting.**
-
-# --- Supabase & Ktor & OkHttp ---
--keep class io.github.jan.supabase.** { *; }
 -dontwarn io.github.jan.supabase.**
--keep class io.ktor.** { *; }
 -dontwarn io.ktor.**
--keep class okhttp3.** { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**
+-dontwarn org.slf4j.**
+-dontwarn java.lang.invoke.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
+-dontwarn javax.naming.**
 
-# --- Google Sign-In & Credential Manager ---
--keep class androidx.credentials.** { *; }
+# --- Google Credential Manager & Play Auth ---
+-keep class androidx.credentials.playservices.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
 -dontwarn androidx.credentials.**
 -dontwarn com.google.android.libraries.identity.googleid.**
 
-# --- Application Models & DAOs ---
--keep class com.waleed.vaulta.android.data.model.** { *; }
--keep class com.waleed.vaulta.android.data.dao.** { *; }
--keep class com.waleed.vaulta.android.data.auth.supabase.** { *; }
+# --- MPAndroidChart (only keep core LineChart components used by Vaulta) ---
+-keep class com.github.mikephil.charting.charts.LineChart { *; }
+-keep class com.github.mikephil.charting.components.** { *; }
+-keep class com.github.mikephil.charting.data.LineDataSet { *; }
+-keep class com.github.mikephil.charting.data.LineData { *; }
+-keep class com.github.mikephil.charting.data.Entry { *; }
+-keep class com.github.mikephil.charting.formatter.** { *; }
+-dontwarn com.github.mikephil.charting.**

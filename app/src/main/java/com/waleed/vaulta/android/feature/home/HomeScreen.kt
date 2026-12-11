@@ -53,7 +53,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -126,8 +126,8 @@ fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltView
         }
     }
 
-    val userState by viewModel.user.collectAsState()
-    val currentCurrency by com.waleed.vaulta.android.data.CurrencyManager.selectedCurrency.collectAsState()
+    val userState by viewModel.user.collectAsStateWithLifecycle()
+    val currentCurrency by com.waleed.vaulta.android.data.CurrencyManager.selectedCurrency.collectAsStateWithLifecycle()
     val greetingName = userState?.name?.trim()?.takeIf { it.isNotBlank() && it != "..." } ?: "User"
     var showFeedbackDialog by remember { mutableStateOf(false) }
     var showAddCreditOweDialog by remember { mutableStateOf(false) }
@@ -469,10 +469,10 @@ fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltView
                 }
             }
 
-            val currentCurrency = CurrencyManager.selectedCurrency.collectAsState().value
-            val state = viewModel.expenses.collectAsState(initial = emptyList())
-            val monthlyBudget by viewModel.monthlyBudget.collectAsState()
-            val initialBalance by viewModel.initialBalance.collectAsState()
+            val currentCurrency = CurrencyManager.selectedCurrency.collectAsStateWithLifecycle().value
+            val state = viewModel.expenses.collectAsStateWithLifecycle(initialValue = emptyList())
+            val monthlyBudget by viewModel.monthlyBudget.collectAsStateWithLifecycle()
+            val initialBalance by viewModel.initialBalance.collectAsStateWithLifecycle()
             val currentSpends = viewModel.getCurrentMonthSpends(state.value)
             val expense = viewModel.getTotalExpense(state.value)
             val income = viewModel.getTotalIncome(state.value)
@@ -820,7 +820,7 @@ fun TransactionList(
     onSettleClicked: ((ExpenseEntity) -> Unit)? = null,
     onSeeAllClicked: () -> Unit
 ) {
-    val currentCurrency = CurrencyManager.selectedCurrency.collectAsState().value
+    val currentCurrency = CurrencyManager.selectedCurrency.collectAsStateWithLifecycle().value
     LazyColumn(modifier = modifier.padding(horizontal = 16.dp)) {
         item {
             Column {

@@ -29,7 +29,7 @@ object MoneyRecapShareHelper {
     ): Bitmap {
         val width = 1080
         val height = 1440
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565)
         val canvas = Canvas(bitmap)
 
         // Rich Dark Vaulta Gradient Background
@@ -207,13 +207,26 @@ object MoneyRecapShareHelper {
         currency: CurrencyItem,
         hideExactAmounts: Boolean
     ) {
+        var bitmap: Bitmap? = null
         try {
-            val bitmap = createRecapCardBitmap(recap, currency, hideExactAmounts)
-            val exportDir = File(context.cacheDir, "exports").apply { if (!exists()) mkdirs() }
+            bitmap = createRecapCardBitmap(recap, currency, hideExactAmounts)
+            val exportDir = File(context.cacheDir, "exports").apply {
+                if (!exists()) {
+                    mkdirs()
+                } else {
+                    val cutoff = System.currentTimeMillis() - 86_400_000L
+                    listFiles()?.forEach { f ->
+                        if (f.isFile && f.lastModified() < cutoff) runCatching { f.delete() }
+                    }
+                }
+            }
             val file = File(exportDir, "vaulta_recap_${System.currentTimeMillis()}.png")
             FileOutputStream(file).use { out ->
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
             }
+            bitmap.recycle()
+            bitmap = null
+
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "image/png"
@@ -230,6 +243,8 @@ object MoneyRecapShareHelper {
             context.startActivity(chooser)
         } catch (e: Exception) {
             e.printStackTrace()
+        } finally {
+            bitmap?.let { if (!it.isRecycled) it.recycle() }
         }
     }
 }

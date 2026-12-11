@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,7 +48,7 @@ fun AddCreditOweDialog(
     onSave: (personName: String, amount: Double, type: String, note: String?, contact: String?, counterpartyId: String?) -> Unit
 ) {
     val context = LocalContext.current
-    val currentCurrency = CurrencyManager.selectedCurrency.collectAsState().value
+    val currentCurrency = CurrencyManager.selectedCurrency.collectAsStateWithLifecycle().value
 
     // Direction: true = Someone Owes You (CREDIT), false = You Owe Someone (OWE)
     var isSomeoneOwesYou by remember {

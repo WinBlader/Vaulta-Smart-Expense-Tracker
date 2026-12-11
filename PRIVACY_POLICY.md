@@ -1,6 +1,6 @@
 # Privacy Policy for Vaulta - Smart Expense Tracker
 
-**Last updated:** December 7th, 2026
+**Last updated:** December 11th, 2026
 
 **Vaulta - Smart Expense Tracker** ("Vaulta", "we", "us", or "our"), developed by winblader.org, respects your privacy and is committed to protecting the personal data of our users. This Privacy Policy explains how your information is collected, used, and stored when you use the Vaulta Android application (`com.waleed.vaulta.android`).
 
@@ -60,6 +60,7 @@ We do **not** use third-party advertising SDKs, and we do **not** sell, rent, or
 You maintain complete ownership of your data:
 - **Transaction Editing & Modification:** You can edit and update any logged transaction (including title, amount, type, and date) at any time directly in the app. Edits persist immediately to your local database and sync securely to your account.
 - **Individual Transaction Deletion:** You can delete any individual expense or income entry at any time via Swipe-to-Delete on the Home or Transaction List screens, or via the Delete button inside the Transaction Receipt dialog. A brief "Undo" action allows instant recovery if dismissed by mistake.
+- **Friend-Search Visibility & Privacy Masking:** You can toggle profile discoverability (`Allow friends to find me by name`) anytime in `Profile > Data & Privacy`, and toggle Privacy Mode inside `Money Recap` to mask exact amounts before viewing or sharing recap cards.
 - **In-App Data Reset ("Reset Everything"):** You can instantly erase all stored transactions, reset monthly budget thresholds to zero, and purge auto-detection configurations directly in the application under `Profile > Data & Privacy > Reset Everything`. When signed in, this also permanently purges all remote transactions from the secure backend and resets your cloud monthly budget to `0.0`.
 - **Direct In-App Account & Data Deletion:** You can permanently delete your entire account, cloud backups, profile information, shared splits, and all recorded transactions at any time directly within the app under `Profile > Delete Account & All Data`. Confirming this action immediately and irreversibly wipes all local device data (Room database, session, and preferences) and purges all remote records from our secure backend. In Guest Mode, tapping `Clear Local Data` wipes all on-device records instantly.
 - **Operating System Deletion:** You can erase all locally stored data at any time by clearing the application's storage in your Android device's Settings (`Settings > Apps > Vaulta > Storage > Clear Data`) or by uninstalling the application.

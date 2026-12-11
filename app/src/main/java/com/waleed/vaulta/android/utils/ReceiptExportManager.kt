@@ -28,6 +28,14 @@ object ReceiptExportManager {
         val dir = File(context.cacheDir, "exports")
         if (!dir.exists()) {
             dir.mkdirs()
+        } else {
+            // Prune cached export artifacts older than 24 hours to minimize disk & cache footprint
+            val cutoff = System.currentTimeMillis() - 86_400_000L
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && file.lastModified() < cutoff) {
+                    runCatching { file.delete() }
+                }
+            }
         }
         return dir
     }
@@ -102,7 +110,7 @@ object ReceiptExportManager {
     fun createReceiptBitmap(context: Context, item: ExpenseEntity): Bitmap {
         val width = 800
         val height = 1060
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565)
         val canvas = Canvas(bitmap)
 
         // Background
@@ -228,8 +236,14 @@ object ReceiptExportManager {
         val bitmap = createReceiptBitmap(context, item)
         val file = File(getExportsDir(context), "vaulta_receipt_${item.id ?: System.currentTimeMillis()}.png")
 
-        FileOutputStream(file).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        try {
+            FileOutputStream(file).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+        } finally {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
         }
 
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -372,8 +386,11 @@ object ReceiptExportManager {
         val pdfDocument = createReceiptPdfDocument(item)
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
         val fileName = "Vaulta_Receipt_${item.id ?: timestamp}.pdf"
-        val uri = savePdfToPublicDownloads(context, pdfDocument, fileName)
-        pdfDocument.close()
+        val uri = try {
+            savePdfToPublicDownloads(context, pdfDocument, fileName)
+        } finally {
+            pdfDocument.close()
+        }
 
         if (uri != null) {
             VaultaToast.showWithAction(
@@ -393,10 +410,13 @@ object ReceiptExportManager {
     fun shareTransactionReceiptAsPdf(context: Context, item: ExpenseEntity) {
         val pdfDocument = createReceiptPdfDocument(item)
         val file = File(getExportsDir(context), "vaulta_receipt_${item.id ?: System.currentTimeMillis()}.pdf")
-        FileOutputStream(file).use { out ->
-            pdfDocument.writeTo(out)
+        try {
+            FileOutputStream(file).use { out ->
+                pdfDocument.writeTo(out)
+            }
+        } finally {
+            pdfDocument.close()
         }
-        pdfDocument.close()
 
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
@@ -588,8 +608,11 @@ object ReceiptExportManager {
         )
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
         val fileName = "Vaulta_Statement_$timestamp.pdf"
-        val uri = savePdfToPublicDownloads(context, pdfDocument, fileName)
-        pdfDocument.close()
+        val uri = try {
+            savePdfToPublicDownloads(context, pdfDocument, fileName)
+        } finally {
+            pdfDocument.close()
+        }
 
         if (uri != null) {
             VaultaToast.showWithAction(
@@ -619,10 +642,13 @@ object ReceiptExportManager {
             transactions, filterType, dateRange, totalIncome, totalExpense, netBalance
         )
         val file = File(getExportsDir(context), "vaulta_statement_${System.currentTimeMillis()}.pdf")
-        FileOutputStream(file).use { out ->
-            pdfDocument.writeTo(out)
+        try {
+            FileOutputStream(file).use { out ->
+                pdfDocument.writeTo(out)
+            }
+        } finally {
+            pdfDocument.close()
         }
-        pdfDocument.close()
 
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
@@ -717,9 +743,9 @@ object ReceiptExportManager {
         val rowHeight = 60f
         val rowsCount = transactions.size.coerceAtLeast(1)
         val calculatedHeight = (baseHeaderHeight + (rowsCount * rowHeight) + 160f).toInt()
-        val height = calculatedHeight.coerceIn(900, 4200)
+        val height = calculatedHeight.coerceIn(900, 3600)
 
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565)
         val canvas = Canvas(bitmap)
 
         // Background
@@ -876,7 +902,13 @@ object ReceiptExportManager {
         )
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
         val fileName = "Vaulta_Statement_$timestamp.png"
-        val uri = savePngToPublicDownloads(context, bitmap, fileName)
+        val uri = try {
+            savePngToPublicDownloads(context, bitmap, fileName)
+        } finally {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+        }
 
         if (uri != null) {
             VaultaToast.showWithAction(
@@ -906,8 +938,14 @@ object ReceiptExportManager {
             transactions, filterType, dateRange, totalIncome, totalExpense, netBalance
         )
         val file = File(getExportsDir(context), "vaulta_statement_${System.currentTimeMillis()}.png")
-        FileOutputStream(file).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        try {
+            FileOutputStream(file).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+        } finally {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
         }
 
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)

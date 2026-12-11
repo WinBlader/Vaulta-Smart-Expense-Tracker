@@ -13,7 +13,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
@@ -94,7 +94,7 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val themeMode by authRepository.themeMode.collectAsState()
+            val themeMode by authRepository.themeMode.collectAsStateWithLifecycle()
             val isDark = when (themeMode) {
                 "DARK" -> true
                 "LIGHT" -> false

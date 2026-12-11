@@ -69,7 +69,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.draw.shadow
@@ -116,8 +116,8 @@ fun TransactionListScreen(
     viewModel: TransactionListViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
-    val uiState by viewModel.uiState.collectAsState()
-    val currentCurrency by CurrencyManager.selectedCurrency.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val currentCurrency by CurrencyManager.selectedCurrency.collectAsStateWithLifecycle()
 
     var showFilterSheet by remember { mutableStateOf(false) }
     var showCustomDatePicker by remember { mutableStateOf(false) }
@@ -129,7 +129,7 @@ fun TransactionListScreen(
     var editingSplitGroup by remember { mutableStateOf<Pair<com.waleed.vaulta.android.data.model.SharedSplitEntity, List<com.waleed.vaulta.android.data.model.SharedSplitEntity>>?>(null) }
 
     val scope = rememberCoroutineScope()
-    val currentUser by viewModel.currentUser.collectAsState()
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val currentUserId = currentUser?.id ?: ""
     val currentUserEmail = currentUser?.email ?: ""
     val currentUserPhone = currentUser?.phoneNumber ?: ""
