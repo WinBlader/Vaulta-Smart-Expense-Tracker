@@ -4,9 +4,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -95,7 +97,10 @@ fun NavHostScreen(
             NavHost(
                 navController = navController,
                 startDestination = startDest,
-                modifier = Modifier.padding(it)
+                modifier = Modifier
+                    .padding(it)
+                    .consumeWindowInsets(it)
+                    .imePadding()
             ) {
                 composable(route = NavRouts.splash) {
                     bottomBarVisibility = false

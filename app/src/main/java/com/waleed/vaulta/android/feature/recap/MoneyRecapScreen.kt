@@ -414,7 +414,7 @@ fun MoneyRecapScreen(
             ) {
                 HorizontalPager(
                     state = pagerState,
-                    beyondBoundsPageCount = 1,
+                    beyondViewportPageCount = 1,
                     flingBehavior = PagerDefaults.flingBehavior(state = pagerState),
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
