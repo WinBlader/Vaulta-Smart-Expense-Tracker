@@ -26,7 +26,7 @@ android {
         applicationId = "com.waleed.vaulta.android"
         minSdk = 24
         targetSdk = 36
-        versionCode = 43
+        versionCode = 44
         versionName = "1.5.24"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
