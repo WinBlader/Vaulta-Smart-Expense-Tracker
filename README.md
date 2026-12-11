@@ -51,12 +51,12 @@
 ### 2. 🤝 Split Bills & Shared Credit / Owe Ledger
 - **Group Bill Splitting:** Split bills among multiple participants using either **Equal Split** or **Custom Split** amounts, with an option to log your personal share separately.
 - **Dedicated Credit & Owe Ledger:** Keep money owed to you and money you owe separated from personal expense budgets while still reflecting real obligations in net balance calculations.
-- **Contacts & Real-Time Cross-User Sync:** Pick friends reliably from device contacts (supporting primary phone numbers, emails, and `DISPLAY_NAME_PRIMARY`), resolve real Vaulta profile names automatically via `lookup_vaulta_contact` and `get_vaulta_user_names` RPCs, batch-push split bills atomically, and receive instant cross-device updates via auto-reconnecting Supabase Realtime (`credit_owe`, `shared_splits`, `transactions`), 8-second foreground polling fallback, RoomDB offline outbox retry, and server-side contact auto-linking triggers.
+- **Contacts & Real-Time Cross-User Sync:** Pick participants effortlessly from device contacts, automatically resolve registered Vaulta display names, batch-sync group splits reliably, and receive instant cross-device updates via real-time cloud synchronization and offline outbox retry.
 - **Flexible Settlements:** Settle individual entries, settle entire split groups in one tap, or apply custom partial settlement amounts.
 
 ### 3. ⚡ On-Device Smart UPI, Bank & Email Alert Auto-Detection
 - **Opt-In Global & Indian Multi-Channel Alert Parsing:** Uses Android's `NotificationListenerService` (with zero `READ_SMS`, `RECEIVE_SMS`, or `GET_ACCOUNTS` permissions) when enabled by the user to capture both micro-transactions (`₹1`–`₹500`) and standard multi-currency payments across **Indian & international UPI/payment apps** (Google Pay, Google Wallet, PhonePe, Paytm, BHIM, CRED, Amazon Pay, WhatsApp Pay, PayPal, Venmo, Cash App, Revolut, Wise, Monzo, Alipay, GrabPay, M-Pesa, etc.), **Indian & global banking apps** (iMobile Pay, YONO, Axis, HDFC, Kotak, Union Bank, J&K Bank, Chase, BofA, Citi, Barclays, HSBC, Emirates NBD, DBS, etc.), **system SMS apps**, and **verified bank transaction email alerts** (Gmail, Outlook, Yahoo, Samsung Email, ProtonMail)—including dual-keyword debits (`"debited ... and credited to merchant"`) and card spends.
-- **Cross-Channel Deduplication & Strict Promo Filtering:** Uses serialized `Mutex`-guarded notification processing, `FLAG_GROUP_SUMMARY` filtering, 24-hour UTR/reference matching, a rolling 5-minute amount+type cache, and a secondary 5-minute RoomDB duplicate guard to prevent duplicate logs across SMS, UPI push, and bank email alerts—while strictly discarding OTPs, e-statements, payment requests, bill reminders, failed alerts, personal chats/emails, and **promotional money spam** (cashback lures, win/earn offers, pre-approved loans, credit limit bumps, vouchers, coupons, and KYC promos).
+- **Cross-Channel Deduplication & Strict Anti-Promo Filtering:** Combines serialized notification processing, 24-hour UTR/reference matching, a rolling 5-minute amount/type window, and local database duplicate checks to prevent double-logging across SMS, UPI push, and bank email alerts—while strictly discarding OTPs, e-statements, payment requests, bill reminders, failed alerts, personal chats/emails, and **promotional money spam** (cashback lures, win/earn offers, pre-approved loans, credit limit bumps, vouchers, coupons, and KYC promos).
 - **Private On-Device Processing:** Raw notification content is parsed locally in memory and is never saved or uploaded.
 
 ### 4. 📊 Analytics, Monthly Budgets & Money Recap
@@ -169,7 +169,7 @@ Vaulta-Smart-Expense-Tracker/
 │   │   │   │   │   ├── repository/          # ExpenseRepository, AuthRepository, BudgetRepository
 │   │   │   │   │   ├── session/             # UserSessionManager & local account preferences
 │   │   │   │   │   ├── sync/                # Background WorkManager cloud sync worker
-│   │   │   │   │   ├── CurrencyManager.kt   # Global currency state & formatting
+│   │   │   │   │   ├── CurrencyManager.kt   # 178-country currency catalog & formatting
 │   │   │   │   │   └── ExpenseDatabase.kt   # Room Database configuration & migrations
 │   │   │   │   ├── di/                      # Hilt dependency injection modules
 │   │   │   │   ├── feature/

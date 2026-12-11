@@ -9,20 +9,20 @@
 ## 1. Information We Collect
 
 ### A. Personal Information (When Creating an Account)
-When you choose to register or sign in using Email or Google Sign-In, we collect:
-- **Name / Display Name:** Used to personalize your dashboard greeting.
-- **Email Address:** Used as your account identifier and for account recovery.
-- **Phone Number (Optional):** If provided during registration or profile update (never stored as placeholders; blank values remain empty).
+When you choose to register or sign in using Email, Mobile Number, or Google Sign-In, we collect:
+- **Name / Display Name:** Used to personalize your dashboard greeting and identify you to friends in shared splits.
+- **Email Address:** Used as your account identifier and for account recovery / verification.
+- **Phone Number (Optional):** Provided if you register or sign in via mobile number or add one in your Profile settings (never stored as placeholders; blank values remain empty).
 
 > **Guest Mode:** If you choose **"Continue as Guest"**, no personal information (name, email, phone) is collected or transmitted to any server.
 
 ### B. Financial & Expense Data
 - **Transaction & Credit/Owe Records:** Titles, amounts, categories, dates, transaction types (Expense, Income, Owed to You, or You Owe), payment methods, and optional transaction notes.
-- **Account, Budget & Balance Backup:** Profile preferences—including currency, monthly budget limits, and user-set initial and current balance figures—are stored locally on your device in a secure SQLite database (Room) and, when signed in, synced to our secure backend for backup and cross-device restore. In Guest Mode, all balance and transaction data remains strictly on your device.
+- **Account, Budget, Balance & Recap Backup:** Profile preferences—including your selected currency (across 178 supported country currencies), monthly budget limits, user-set initial/current balances, and Monthly & Yearly Money Recap summaries—are stored locally on your device in a secure SQLite database (Room) and, when signed in, synced to our secure backend for backup and cross-device restore. In Guest Mode, all balance and transaction data remains strictly on your device.
 - **Shared Splits, Universal Ledger & Contact Lookup:** When you create a group bill split or Credit/Owe entry and enter a participant's email address or phone number, our secure backend performs an exact-match lookup solely to verify if a registered Vaulta account exists and confirm their display name so the split can be automatically linked to them. The lookup only confirms registration status and display name; it never exposes user directories, contact lists, or non-matching accounts. Users can add or update their phone number in their Profile to retroactively link any shared splits previously assigned to their contact information. Entries created without a linked contact remain private to your own account and device. Participants can be entered manually or selected using the optional on-device contact picker.
 - **Budget & Regional Preferences:** Monthly budget caps, spending limits, and selected currency preference (`currency_code`).
 - **Dedicated Credit & Owe Ledger:** Credit and Owe obligations and group split shares are maintained in dedicated database tables (`credit_owe` and `shared_splits`), ensuring your personal spending statistics, monthly budget charts, and income analytics are never inflated or polluted.
-- **Storage & Cloud Backup:** By default, all financial data is stored locally on your device in a secure SQLite database (Room). When signed in with an authenticated account, your profile, transaction records, Credit/Owe obligations, shared splits, notes, monthly budget, balances, and currency preference synchronize with our secure backend protected by Row-Level Security (`auth.uid() = user_id`) so your data is preserved across app uninstalls, device switches, and reinstalls.
+- **Storage & Cloud Backup:** By default, all financial data is stored locally on your device in a secure SQLite database (Room). When signed in with an authenticated account, your profile, transaction records, Credit/Owe obligations, shared splits, Money Recap snapshots, notes, monthly budget, balances, and currency preference synchronize with our secure backend protected by Row-Level Security (`auth.uid() = user_id`) so your data is preserved across app uninstalls, device switches, and reinstalls.
 
 ### C. Device Permissions & Services
 - **Contacts (`READ_CONTACTS`):** Strictly optional permission used solely to open an on-device contact picker when adding participants in Split Bill or Credit/Owe. Vaulta accesses contact details locally on your device only when you explicitly tap "Pick Contact" to auto-fill the participant's name and phone number. Vaulta never uploads, syncs, bulk-scans, or stores your device address book; only the single contact you intentionally pick is looked up via exact match against our secure backend to link registered accounts.
