@@ -44,6 +44,7 @@ import androidx.core.content.ContextCompat
 import com.waleed.vaulta.android.widget.ContactPickerBottomSheet
 
 data class SplitParticipant(
+    val localKey: String = UUID.randomUUID().toString(),
     val name: String = "",
     val contact: String = "",
     val customAmount: String = "",
@@ -52,7 +53,9 @@ data class SplitParticipant(
     val isLookingUp: Boolean = false,
     val linkedUserMaskedContact: String? = null,
     val pickedFromContacts: Boolean = false,
-    val nameEditedManually: Boolean = false
+    val nameEditedManually: Boolean = false,
+    val lookupNonce: Int = 0,
+    val linkedViaSearchSuggestion: Boolean = false
 )
 
 @Composable
@@ -110,7 +113,9 @@ fun SplitBillDialog(
                             lookupResult = null,
                             linkedUserMaskedContact = null,
                             pickedFromContacts = true,
-                            nameEditedManually = false
+                            nameEditedManually = false,
+                            linkedViaSearchSuggestion = false,
+                            lookupNonce = list[activeContactPickerIndex].lookupNonce + 1
                         )
                     }
                 }
@@ -341,7 +346,10 @@ fun SplitBillDialog(
                     }
 
                     // List of Participants
-                    itemsIndexed(participants) { index, participant ->
+                    itemsIndexed(
+                        items = participants,
+                        key = { _, p -> p.localKey }
+                    ) { index, participant ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
@@ -405,8 +413,17 @@ fun SplitBillDialog(
                                 OutlinedTextField(
                                     value = participant.contact,
                                     onValueChange = { newContact ->
-                                        participants = participants.toMutableList().also {
-                                            it[index] = it[index].copy(contact = newContact, linkedUserMaskedContact = null)
+                                        participants = participants.toMutableList().also { list ->
+                                            val targetIdx = list.indexOfFirst { it.localKey == participant.localKey }
+                                            if (targetIdx >= 0) {
+                                                list[targetIdx] = list[targetIdx].copy(
+                                                    contact = newContact,
+                                                    linkedUserMaskedContact = null,
+                                                    linkedViaSearchSuggestion = false,
+                                                    counterpartyId = null,
+                                                    lookupResult = null
+                                                )
+                                            }
                                         }
                                     },
                                     label = { Text("Email or Phone (Optional for Sync)") },
@@ -433,15 +450,20 @@ fun SplitBillDialog(
                                     shape = RoundedCornerShape(8.dp)
                                 )
 
-                                LaunchedEffect(participant.contact) {
+                                LaunchedEffect(participant.localKey, participant.contact, participant.lookupNonce) {
                                     val trimmed = participant.contact.trim()
                                     val isInstantPick = participant.pickedFromContacts
+                                    if (participant.linkedViaSearchSuggestion && participant.counterpartyId != null) {
+                                        return@LaunchedEffect
+                                    }
                                     if (trimmed.length < 3 || trimmed.contains("*") || onLookupContact == null) {
                                         if (!trimmed.contains("*")) {
-                                            if (participant.lookupResult != null || participant.counterpartyId != null || participant.isLookingUp || participant.pickedFromContacts) {
-                                                participants = participants.toMutableList().also {
-                                                    if (index < it.size) {
-                                                        it[index] = it[index].copy(
+                                            participants = participants.toMutableList().also { list ->
+                                                val targetIdx = list.indexOfFirst { it.localKey == participant.localKey }
+                                                if (targetIdx >= 0) {
+                                                    val cur = list[targetIdx]
+                                                    if (!cur.linkedViaSearchSuggestion && (cur.lookupResult != null || cur.counterpartyId != null || cur.isLookingUp || cur.pickedFromContacts)) {
+                                                        list[targetIdx] = cur.copy(
                                                             lookupResult = null,
                                                             counterpartyId = null,
                                                             isLookingUp = false,
@@ -456,31 +478,37 @@ fun SplitBillDialog(
                                     if (!isInstantPick) {
                                         kotlinx.coroutines.delay(350)
                                     }
-                                    participants = participants.toMutableList().also {
-                                        if (index < it.size) {
-                                            it[index] = it[index].copy(isLookingUp = true, pickedFromContacts = false)
+                                    participants = participants.toMutableList().also { list ->
+                                        val targetIdx = list.indexOfFirst { it.localKey == participant.localKey }
+                                        if (targetIdx >= 0 && !list[targetIdx].linkedViaSearchSuggestion) {
+                                            list[targetIdx] = list[targetIdx].copy(isLookingUp = true, pickedFromContacts = false)
                                         }
                                     }
                                     val result = onLookupContact(trimmed)
                                     participants = participants.toMutableList().also { list ->
-                                        if (index < list.size) {
-                                            val current = list[index]
-                                            val realVaultaName = result.displayName?.trim()
-                                                ?.takeIf { !com.waleed.vaulta.android.utils.DisplayNameResolver.isPlaceholderName(it) }
-                                            val newName = if (result.found && realVaultaName != null &&
-                                                (isInstantPick || current.name.isBlank() || !current.nameEditedManually)
-                                            ) {
-                                                realVaultaName
+                                        val targetIdx = list.indexOfFirst { it.localKey == participant.localKey }
+                                        if (targetIdx >= 0) {
+                                            val current = list[targetIdx]
+                                            if (current.linkedViaSearchSuggestion && current.counterpartyId != null) {
+                                                list[targetIdx] = current.copy(isLookingUp = false, pickedFromContacts = false)
                                             } else {
-                                                current.name
+                                                val realVaultaName = result.displayName?.trim()
+                                                    ?.takeIf { !com.waleed.vaulta.android.utils.DisplayNameResolver.isPlaceholderName(it) }
+                                                val newName = if (result.found && realVaultaName != null &&
+                                                    (isInstantPick || current.name.isBlank() || !current.nameEditedManually)
+                                                ) {
+                                                    realVaultaName
+                                                } else {
+                                                    current.name
+                                                }
+                                                list[targetIdx] = current.copy(
+                                                    name = newName,
+                                                    counterpartyId = if (result.found) result.userId else null,
+                                                    lookupResult = result,
+                                                    isLookingUp = false,
+                                                    pickedFromContacts = false
+                                                )
                                             }
-                                            list[index] = current.copy(
-                                                name = newName,
-                                                counterpartyId = if (result.found) result.userId else null,
-                                                lookupResult = result,
-                                                isLookingUp = false,
-                                                pickedFromContacts = false
-                                            )
                                         }
                                     }
                                 }
@@ -575,11 +603,14 @@ fun SplitBillDialog(
                                                         .clip(RoundedCornerShape(6.dp))
                                                         .clickable {
                                                             participants = participants.toMutableList().also { list ->
-                                                                if (index < list.size) {
-                                                                    list[index] = list[index].copy(
+                                                                val targetIdx = list.indexOfFirst { it.localKey == participant.localKey }
+                                                                if (targetIdx >= 0) {
+                                                                    list[targetIdx] = list[targetIdx].copy(
                                                                         name = userResult.displayName,
                                                                         counterpartyId = userResult.userId,
                                                                         linkedUserMaskedContact = userResult.maskedContact,
+                                                                        linkedViaSearchSuggestion = true,
+                                                                        isLookingUp = false,
                                                                         lookupResult = null
                                                                     )
                                                                 }

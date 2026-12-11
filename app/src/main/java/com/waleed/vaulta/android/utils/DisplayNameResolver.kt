@@ -23,32 +23,13 @@ object DisplayNameResolver {
         if (trimmed.contains("@")) {
             return trimmed.lowercase(Locale.US)
         }
-        val stripped = trimmed.replace(Regex("[\\s\\-()]"), "")
-        val digits = stripped.filter { it.isDigit() }
-        if (digits.isBlank()) return trimmed
-        val withoutLeadingZero = digits.trimStart('0')
-        val withoutIndiaPrefix = if (withoutLeadingZero.startsWith("91") && withoutLeadingZero.length > 10) {
-            withoutLeadingZero.takeLast(10)
-        } else {
-            withoutLeadingZero
-        }
-        return when {
-            withoutIndiaPrefix.length >= 10 -> withoutIndiaPrefix.takeLast(10)
-            digits.length >= 10 -> digits.takeLast(10)
-            else -> withoutIndiaPrefix.ifBlank { digits }
-        }
+        val key = PhoneNumberNormalizer.toComparableKey(trimmed)
+        return key.ifBlank { trimmed }
     }
 
-    fun extractDigits(raw: String?): String {
-        val trimmed = raw?.trim() ?: return ""
-        if (trimmed.contains("*") || trimmed.contains("@")) return ""
-        return trimmed.filter { it.isDigit() }
-    }
+    fun extractDigits(raw: String?): String = PhoneNumberNormalizer.extractDigits(raw)
 
-    fun extractLast10Digits(raw: String?): String {
-        val digits = extractDigits(raw)
-        return if (digits.length >= 10) digits.takeLast(10) else ""
-    }
+    fun extractLast10Digits(raw: String?): String = PhoneNumberNormalizer.extractLast10Digits(raw)
 
     fun contactsMatch(first: String?, second: String?): Boolean {
         val a = first?.trim()?.takeIf { it.isNotBlank() && !it.contains("*") } ?: return false
@@ -56,18 +37,8 @@ object DisplayNameResolver {
         if (a.contains("@") || b.contains("@")) {
             return a.equals(b, ignoreCase = true)
         }
-        val aDigits = extractDigits(a)
-        val bDigits = extractDigits(b)
-        if (aDigits.isBlank() || bDigits.isBlank()) {
-            return a.equals(b, ignoreCase = true)
-        }
-        if (aDigits == bDigits) return true
-        val aNorm = normalizeContact(a)
-        val bNorm = normalizeContact(b)
-        if (!aNorm.isNullOrBlank() && aNorm == bNorm) return true
-        val aLast10 = extractLast10Digits(a)
-        val bLast10 = extractLast10Digits(b)
-        return aLast10.isNotBlank() && aLast10 == bLast10
+        if (PhoneNumberNormalizer.phoneNumbersMatch(a, b)) return true
+        return a.equals(b, ignoreCase = true)
     }
 
     fun extractContactFallback(contact: String?): String? {

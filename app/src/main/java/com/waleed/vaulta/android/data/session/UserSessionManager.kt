@@ -300,13 +300,61 @@ class UserSessionManager @Inject constructor(
      * Completely wipes active user preferences, balance figures, and discoverability settings.
      */
     fun wipeAllUserData() {
+        val activeUser = _currentUser.value
         val userKey = getCurrentUserKey()
-        prefs.edit()
+        val email = activeUser?.email?.trim()?.lowercase().orEmpty()
+        val phone = activeUser?.phoneNumber?.trim().orEmpty()
+
+        val editor = prefs.edit()
             .remove(getInitialBalanceKey(userKey))
             .remove(getSearchableKey(userKey))
             .remove("${KEY_PRIVACY_POLICY_ACCEPTED}_$userKey")
             .remove("${KEY_PRIVACY_POLICY_ACCEPTED_AT}_$userKey")
-            .apply()
+        if (email.isNotBlank()) {
+            editor.remove("${KEY_PRIVACY_POLICY_ACCEPTED}_$email")
+                .remove("${KEY_PRIVACY_POLICY_ACCEPTED_AT}_$email")
+        }
+
+        // Remove wiped account from local registered accounts cache
+        try {
+            val remaining = getAllRegisteredAccounts().filterNot { acc ->
+                (userKey != "guest" && acc.id == userKey) ||
+                    (email.isNotBlank() && acc.email.equals(email, ignoreCase = true)) ||
+                    (phone.isNotBlank() && normalizePhone(acc.phoneNumber) == normalizePhone(phone))
+            }
+            val jsonArray = JSONArray()
+            for (acc in remaining) {
+                val obj = JSONObject().apply {
+                    put("id", acc.id)
+                    put("name", acc.name)
+                    put("email", acc.email)
+                    put("phoneNumber", acc.phoneNumber)
+                    put("authProvider", acc.authProvider)
+                    put("isVerified", acc.isVerified)
+                    put("registeredAt", acc.registeredAt)
+                }
+                jsonArray.put(obj)
+            }
+            editor.putString(KEY_REGISTERED_ACCOUNTS, jsonArray.toString())
+        } catch (_: Exception) {}
+
+        editor.apply()
+
+        // Clear user-scoped auxiliary preference files so no cached names, budgets, or recaps survive
+        try {
+            context.getSharedPreferences("vaulta_budget_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .remove("monthly_budget_amount_$userKey")
+                .remove("budget_pending_sync_$userKey")
+                .remove("budget_last_alert_level_$userKey")
+                .remove("budget_last_alert_month_$userKey")
+                .remove("budget_last_negative_balance_notified_$userKey")
+                .apply()
+            context.getSharedPreferences("vaulta_creator_names", Context.MODE_PRIVATE).edit().clear().apply()
+            context.getSharedPreferences("auto_txn_dedup_history", Context.MODE_PRIVATE).edit().clear().apply()
+            context.getSharedPreferences("vaulta_recap_prefs", Context.MODE_PRIVATE).edit().clear().apply()
+        } catch (_: Exception) {}
+
         _isSearchable.value = true
         logout()
     }

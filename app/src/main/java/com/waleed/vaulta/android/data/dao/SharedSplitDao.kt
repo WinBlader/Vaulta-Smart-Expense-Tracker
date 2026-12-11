@@ -49,6 +49,9 @@ interface SharedSplitDao {
     @Query("DELETE FROM shared_splits WHERE creatorId = :userKey OR counterpartyId = :userKey")
     suspend fun deleteSharedSplitsForUser(userKey: String)
 
+    @Query("DELETE FROM shared_splits")
+    suspend fun clearAll()
+
     @Query("SELECT * FROM shared_splits WHERE creatorId = :userKey")
     suspend fun getSplitsCreatedByUser(userKey: String): List<SharedSplitEntity>
 

@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.waleed.vaulta.android.utils.PhoneNumberNormalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -40,22 +41,26 @@ data class DeviceContact(
         get() = phone?.takeIf { it.isNotBlank() } ?: email?.takeIf { it.isNotBlank() } ?: ""
 }
 
+private data class PhoneCandidate(
+    val number: String,
+    val comparableKey: String,
+    val weight: Int
+)
+
 private data class MutableContactAccumulator(
     val id: String,
     var displayName: String = "",
-    var primaryPhone: String? = null,
-    var primaryPhoneWeight: Int = -1,
+    val phones: LinkedHashMap<String, PhoneCandidate> = linkedMapOf(),
     var primaryEmail: String? = null,
     var primaryEmailWeight: Int = -1
 )
 
 private fun cleanPickedPhoneNumber(raw: String?): String? {
-    val trimmed = raw?.trim() ?: return null
-    if (trimmed.isBlank()) return null
-    val hasLeadingPlus = trimmed.startsWith("+")
-    val digits = trimmed.filter { it.isDigit() }
+    val stripped = PhoneNumberNormalizer.stripFormatting(raw)
+    if (stripped.isBlank()) return null
+    val digits = PhoneNumberNormalizer.extractDigits(stripped)
     if (digits.isBlank()) return null
-    return if (hasLeadingPlus) "+$digits" else digits
+    return PhoneNumberNormalizer.normalizeForProfileStorage(stripped) ?: stripped
 }
 
 suspend fun fetchDeviceContacts(context: Context): List<DeviceContact> = withContext(Dispatchers.IO) {
@@ -85,13 +90,14 @@ suspend fun fetchDeviceContacts(context: Context): List<DeviceContact> = withCon
             }
         }
 
-        // 2. Query phone numbers (preferring IS_SUPER_PRIMARY / IS_PRIMARY, stripping spaces & dashes)
+        // 2. Query phone numbers (preferring IS_SUPER_PRIMARY / IS_PRIMARY / TYPE_MOBILE, retaining distinct numbers)
         resolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
             arrayOf(
                 ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY,
                 ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ContactsContract.CommonDataKinds.Phone.TYPE,
                 ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY,
                 ContactsContract.CommonDataKinds.Phone.IS_PRIMARY
             ),
@@ -102,27 +108,34 @@ suspend fun fetchDeviceContacts(context: Context): List<DeviceContact> = withCon
             val idCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
             val nameCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY)
             val numCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            val typeCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE)
             val superCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY)
             val primCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.IS_PRIMARY)
             while (cursor.moveToNext()) {
                 val id = if (idCol >= 0) cursor.getString(idCol)?.trim().orEmpty() else ""
                 if (id.isBlank()) continue
                 val name = if (nameCol >= 0) cursor.getString(nameCol)?.trim().orEmpty() else ""
-                val cleanNum = cleanPickedPhoneNumber(if (numCol >= 0) cursor.getString(numCol) else null) ?: continue
+                val rawNum = if (numCol >= 0) cursor.getString(numCol) else null
+                val cleanNum = cleanPickedPhoneNumber(rawNum) ?: continue
+                val comparableKey = PhoneNumberNormalizer.toComparableKey(cleanNum).ifBlank { cleanNum }
+                val phoneType = if (typeCol >= 0) cursor.getInt(typeCol) else -1
                 val isSuper = if (superCol >= 0) cursor.getInt(superCol) else 0
                 val isPrim = if (primCol >= 0) cursor.getInt(primCol) else 0
-                val weight = when {
-                    isSuper > 0 -> 2
-                    isPrim > 0 -> 1
-                    else -> 0
-                }
+                val weight = (if (isSuper > 0) 4 else 0) +
+                    (if (isPrim > 0) 2 else 0) +
+                    (if (phoneType == ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE) 1 else 0)
+
                 val acc = byId.getOrPut(id) { MutableContactAccumulator(id = id, displayName = name) }
                 if (acc.displayName.isBlank() && name.isNotBlank()) {
                     acc.displayName = name
                 }
-                if (weight > acc.primaryPhoneWeight) {
-                    acc.primaryPhone = cleanNum
-                    acc.primaryPhoneWeight = weight
+                val existing = acc.phones[comparableKey]
+                if (existing == null || weight > existing.weight) {
+                    acc.phones[comparableKey] = PhoneCandidate(
+                        number = cleanNum,
+                        comparableKey = comparableKey,
+                        weight = weight
+                    )
                 }
             }
         }
@@ -174,18 +187,31 @@ suspend fun fetchDeviceContacts(context: Context): List<DeviceContact> = withCon
     }
 
     byId.values
-        .mapNotNull { acc ->
-            val hasIdentifier = !acc.primaryPhone.isNullOrBlank() || !acc.primaryEmail.isNullOrBlank()
-            if (!hasIdentifier && acc.displayName.isBlank()) return@mapNotNull null
-            val resolvedName = acc.displayName.ifBlank {
-                acc.primaryPhone ?: acc.primaryEmail?.substringBefore("@") ?: "Contact"
+        .flatMap { acc ->
+            val sortedPhones = acc.phones.values.sortedByDescending { it.weight }
+            if (sortedPhones.isNotEmpty()) {
+                sortedPhones.mapIndexed { idx, candidate ->
+                    val resolvedName = acc.displayName.ifBlank { candidate.number }
+                    DeviceContact(
+                        id = "${acc.id}_p$idx",
+                        name = resolvedName,
+                        phone = candidate.number,
+                        email = if (idx == 0) acc.primaryEmail else null
+                    )
+                }
+            } else if (!acc.primaryEmail.isNullOrBlank()) {
+                val resolvedName = acc.displayName.ifBlank { acc.primaryEmail!!.substringBefore("@") }
+                listOf(
+                    DeviceContact(
+                        id = acc.id,
+                        name = resolvedName,
+                        phone = null,
+                        email = acc.primaryEmail
+                    )
+                )
+            } else {
+                emptyList()
             }
-            DeviceContact(
-                id = acc.id,
-                name = resolvedName,
-                phone = acc.primaryPhone,
-                email = acc.primaryEmail
-            )
         }
         .sortedBy { it.name.lowercase() }
 }

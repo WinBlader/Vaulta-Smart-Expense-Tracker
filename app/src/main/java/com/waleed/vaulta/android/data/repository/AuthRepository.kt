@@ -278,11 +278,11 @@ class AuthRepositoryImpl @Inject constructor(
     ): Result<Unit> {
         val res = supabaseAuthService.updateUserProfileCloud(name, email, phone)
         if (res.isSuccess) {
-            // Trigger sync to retroactively claim/link pending splits for updated email or mobile number
+            // Trigger full delta sync to retroactively claim/link BOTH Shared Splits and Credit/Owe entries
             try {
-                expenseRepository.syncSharedSplits()
+                expenseRepository.syncLedgerDelta()
             } catch (e: Exception) {
-                android.util.Log.w("AuthRepository", "Notice syncing splits after profile update: ${e.message}")
+                android.util.Log.w("AuthRepository", "Notice syncing ledger after profile update: ${e.message}")
             }
         }
         return res

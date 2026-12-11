@@ -75,6 +75,9 @@ interface ExpenseRepository {
     suspend fun syncUserTransactions()
     suspend fun syncAllCloudData(userId: String)
     suspend fun clearCurrentUserData()
+    suspend fun clearCurrentUserData(wipeAllLocalTables: Boolean) {
+        clearCurrentUserData()
+    }
 
     // User Balance Persistence
     fun observeUserBalance(userId: String): Flow<UserBalanceEntity?>
@@ -1037,7 +1040,15 @@ class ExpenseRepositoryImpl @Inject constructor(
 
             val unsyncedCreditOwe = creditOweDao.getUnsyncedCreditOwe()
             for (entry in unsyncedCreditOwe) {
-                pushCreditOweToCloud(entry)
+                if (entry.status.equals("SETTLED", ignoreCase = true)) {
+                    pushCreditOweSettlementToCloud(
+                        id = entry.id,
+                        now = entry.settledAt ?: System.currentTimeMillis(),
+                        fallbackEntry = entry
+                    )
+                } else {
+                    pushCreditOweToCloud(entry)
+                }
             }
 
             val unsyncedSplits = sharedSplitDao.getUnsyncedSharedSplits()
@@ -1383,22 +1394,43 @@ class ExpenseRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun clearCurrentUserData(): Unit = withContext(Dispatchers.IO) {
+    override suspend fun clearCurrentUserData(): Unit = clearCurrentUserData(wipeAllLocalTables = false)
+
+    override suspend fun clearCurrentUserData(wipeAllLocalTables: Boolean): Unit = withContext(Dispatchers.IO) {
         try {
             stopRealtimeLedgerSync()
             val userKey = sessionManager.getCurrentUserKey()
             val userEmail = sessionManager.currentUser.value?.email?.trim().orEmpty()
-            dao.deleteExpensesForUser(userKey)
-            sharedSplitDao.deleteSharedSplitsForUser(userKey)
-            creditOweDao.deleteCreditOweForUser(userKey)
-            moneyRecapDao.deleteMoneyRecapsForUser(userKey)
-            userBalanceDao.deleteForUser(userKey)
-            if (userEmail.isNotBlank() && userEmail != userKey) {
-                dao.deleteExpensesForUser(userEmail)
-                sharedSplitDao.deleteSharedSplitsForUser(userEmail)
-                creditOweDao.deleteCreditOweForUser(userEmail)
-                moneyRecapDao.deleteMoneyRecapsForUser(userEmail)
-                userBalanceDao.deleteForUser(userEmail)
+            val authUid = if (SupabaseClientProvider.isConfigured() && userKey != "guest" && userKey.isNotBlank()) {
+                ensureAuthenticatedSession()
+            } else null
+
+            if (wipeAllLocalTables) {
+                dao.clearAllExpenses()
+                sharedSplitDao.clearAll()
+                creditOweDao.clearAll()
+                moneyRecapDao.clearAll()
+                userBalanceDao.clearAll()
+            } else {
+                dao.deleteExpensesForUser(userKey)
+                sharedSplitDao.deleteSharedSplitsForUser(userKey)
+                creditOweDao.deleteCreditOweForUser(userKey)
+                moneyRecapDao.deleteMoneyRecapsForUser(userKey)
+                userBalanceDao.deleteForUser(userKey)
+                if (!authUid.isNullOrBlank() && authUid != userKey) {
+                    dao.deleteExpensesForUser(authUid)
+                    sharedSplitDao.deleteSharedSplitsForUser(authUid)
+                    creditOweDao.deleteCreditOweForUser(authUid)
+                    moneyRecapDao.deleteMoneyRecapsForUser(authUid)
+                    userBalanceDao.deleteForUser(authUid)
+                }
+                if (userEmail.isNotBlank() && userEmail != userKey) {
+                    dao.deleteExpensesForUser(userEmail)
+                    sharedSplitDao.deleteSharedSplitsForUser(userEmail)
+                    creditOweDao.deleteCreditOweForUser(userEmail)
+                    moneyRecapDao.deleteMoneyRecapsForUser(userEmail)
+                    userBalanceDao.deleteForUser(userEmail)
+                }
             }
             budgetManager.resetBudgetForUser(userKey)
             sessionManager.setInitialBalance(0.0, userKey)
@@ -1409,49 +1441,48 @@ class ExpenseRepositoryImpl @Inject constructor(
             autoTxnDedupPrefs?.edit()?.clear()?.apply()
             creatorPrefs?.edit()?.clear()?.apply()
 
-            if (SupabaseClientProvider.isConfigured() && userKey != "guest" && userKey.isNotBlank()) {
-                val authUid = ensureAuthenticatedSession()
-                if (!authUid.isNullOrBlank()) {
-                    try {
-                        val client = SupabaseClientProvider.client
-                        // 1. Delete all remote transactions for this user
-                        client.from("transactions").delete {
-                            filter {
-                                eq("user_id", authUid)
-                            }
+            if (!authUid.isNullOrBlank()) {
+                try {
+                    val client = SupabaseClientProvider.client
+                    // 1. Delete all remote transactions for this user
+                    client.from("transactions").delete {
+                        filter {
+                            eq("user_id", authUid)
                         }
-                        // 2. Delete all remote credit_owe entries created by this user
-                        try {
-                            client.from("credit_owe").delete {
-                                filter { eq("user_id", authUid) }
-                            }
-                        } catch (_: Exception) {}
-                        // 3. Delete all remote shared_splits created by this user
-                        try {
-                            client.from("shared_splits").delete {
-                                filter { eq("creator_id", authUid) }
-                            }
-                        } catch (_: Exception) {}
-                        // 4. Delete all remote money recaps for this user
-                        try {
-                            client.from("money_recaps").delete {
-                                filter { eq("user_id", authUid) }
-                            }
-                        } catch (_: Exception) {}
-                        // 5. Reset monthly_budget = 0.0, initial_balance = 0.0, current_balance = 0.0 in public.profiles
-                        client.from("profiles").update(mapOf("monthly_budget" to 0.0, "initial_balance" to 0.0, "current_balance" to 0.0)) {
-                            filter {
-                                eq("id", authUid)
-                            }
-                        }
-                    } catch (e: Exception) {
-                        Log.e("VaultaCloudSync", "Notice during cloud reset: ${e.message}", e)
                     }
+                    // 2. Delete all remote credit_owe entries created by this user
+                    try {
+                        client.from("credit_owe").delete {
+                            filter { eq("user_id", authUid) }
+                        }
+                    } catch (_: Exception) {}
+                    // 3. Delete all remote shared_splits created by this user
+                    try {
+                        client.from("shared_splits").delete {
+                            filter { eq("creator_id", authUid) }
+                        }
+                    } catch (_: Exception) {}
+                    // 4. Delete all remote money recaps for this user
+                    try {
+                        client.from("money_recaps").delete {
+                            filter { eq("user_id", authUid) }
+                        }
+                    } catch (_: Exception) {}
+                    // 5. Reset monthly_budget = 0.0, initial_balance = 0.0, current_balance = 0.0 in public.profiles
+                    client.from("profiles").update(mapOf("monthly_budget" to 0.0, "initial_balance" to 0.0, "current_balance" to 0.0)) {
+                        filter {
+                            eq("id", authUid)
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e("VaultaCloudSync", "Notice during cloud reset: ${e.message}", e)
                 }
             }
 
-            budgetManager.checkBudgetAndNotify(emptyList())
-            budgetManager.checkBalanceAndNotify(emptyList(), computedTotalBalance = 0.0)
+            if (!wipeAllLocalTables) {
+                budgetManager.checkBudgetAndNotify(emptyList())
+                budgetManager.checkBalanceAndNotify(emptyList(), computedTotalBalance = 0.0)
+            }
         } catch (e: Exception) {
             Log.e("VaultaCloudSync", "Notice during clearCurrentUserData: ${e.message}", e)
         }
@@ -1866,7 +1897,9 @@ class ExpenseRepositoryImpl @Inject constructor(
                     counterpartyId = effectiveCounterpartyId,
                     isSynced = true
                 )
-                sharedSplitDao.insertSharedSplit(entity)
+                if (existingLocal == null || existingLocal != entity) {
+                    sharedSplitDao.insertSharedSplit(entity)
+                }
 
                 if (shouldClaimCounterparty) {
                     try {
@@ -1881,6 +1914,14 @@ class ExpenseRepositoryImpl @Inject constructor(
                     } catch (e: Exception) {
                         Log.e("VaultaSync", "Failed claiming counterparty_id on shared_splits ${remote.id}: ${e.message}", e)
                     }
+                }
+            }
+
+            val remoteIds = remoteSplits.map { it.id }.toSet()
+            for (localExisting in existingLocalSplits) {
+                val isForeignSplit = localExisting.creatorId != authUid && localExisting.creatorId != userKey
+                if (isForeignSplit && localExisting.isSynced && !remoteIds.contains(localExisting.id)) {
+                    sharedSplitDao.deleteSharedSplitById(localExisting.id)
                 }
             }
 
@@ -1935,10 +1976,18 @@ class ExpenseRepositoryImpl @Inject constructor(
                 var counterpartyId = split.counterpartyId?.trim()?.takeIf { isValidUuid(it) }
                 val normalizedContact = normalizeContactForSync(split.counterpartyContact)
                 val contactToLookup = split.counterpartyContact?.trim()
+                var resolvedParticipantName = split.counterpartyName
                 if (counterpartyId == null && !contactToLookup.isNullOrBlank()) {
                     val lookup = lookupVaultaContact(contactToLookup)
                     if (lookup.found && isValidUuid(lookup.userId)) {
                         counterpartyId = lookup.userId?.trim()
+                        val lookedUpName = lookup.displayName?.trim()
+                            ?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                        if (lookedUpName != null && (DisplayNameResolver.isPlaceholderName(resolvedParticipantName) ||
+                                DisplayNameResolver.contactsMatch(resolvedParticipantName, contactToLookup))
+                        ) {
+                            resolvedParticipantName = lookedUpName
+                        }
                     }
                 }
                 val resolvedCreatorId = if (isValidUuid(split.creatorId)) split.creatorId.trim() else authUid
@@ -1952,9 +2001,10 @@ class ExpenseRepositoryImpl @Inject constructor(
                     creatorId = resolvedCreatorId,
                     creatorName = resolvedCreatorName,
                     counterpartyId = counterpartyId,
+                    counterpartyName = resolvedParticipantName,
                     counterpartyContact = normalizedContact ?: split.counterpartyContact?.trim()?.ifBlank { null }
                 )
-                if (counterpartyId != split.counterpartyId || resolvedCreatorName != split.creatorName) {
+                if (counterpartyId != split.counterpartyId || resolvedCreatorName != split.creatorName || resolvedParticipantName != split.counterpartyName) {
                     sharedSplitDao.updateSharedSplit(prepared)
                 }
                 preparedSplits.add(prepared)
@@ -2292,7 +2342,9 @@ class ExpenseRepositoryImpl @Inject constructor(
                     personName = enrichedPersonName,
                     isSynced = true
                 )
-                creditOweDao.insertCreditOwe(entity)
+                if (existingLocal == null || existingLocal != entity) {
+                    creditOweDao.insertCreditOwe(entity)
+                }
 
                 if (shouldClaimCounterparty) {
                     try {
@@ -2307,6 +2359,14 @@ class ExpenseRepositoryImpl @Inject constructor(
                     } catch (e: Exception) {
                         Log.e("VaultaSync", "Failed claiming counterparty_id on credit_owe ${remote.id}: ${e.message}", e)
                     }
+                }
+            }
+
+            val remoteIds = remoteEntries.map { it.id }.toSet()
+            for (localExisting in existingLocalCreditOwes) {
+                val isForeignEntry = localExisting.userId != authUid && localExisting.userId != userKey
+                if (isForeignEntry && localExisting.isSynced && !remoteIds.contains(localExisting.id)) {
+                    creditOweDao.deleteCreditOweById(localExisting.id)
                 }
             }
 
@@ -2344,12 +2404,21 @@ class ExpenseRepositoryImpl @Inject constructor(
             var counterpartyId = entry.counterpartyId?.trim()?.takeIf { isValidUuid(it) }
             val normalizedContact = normalizeContactForSync(entry.counterpartyContact)
             val contactToLookup = entry.counterpartyContact?.trim()
+            var resolvedPersonName = entry.personName
             if (counterpartyId == null && !contactToLookup.isNullOrBlank()) {
                 val lookup = lookupVaultaContact(contactToLookup)
                 if (lookup.found && isValidUuid(lookup.userId)) {
                     counterpartyId = lookup.userId?.trim()
+                    val lookedUpName = lookup.displayName?.trim()
+                        ?.takeIf { !DisplayNameResolver.isPlaceholderName(it) }
+                    if (lookedUpName != null && (DisplayNameResolver.isPlaceholderName(resolvedPersonName) ||
+                            DisplayNameResolver.contactsMatch(resolvedPersonName, contactToLookup))
+                    ) {
+                        resolvedPersonName = lookedUpName
+                    }
                     val updatedEntity = entry.copy(
                         counterpartyId = counterpartyId,
+                        personName = resolvedPersonName,
                         counterpartyContact = normalizedContact ?: contactToLookup
                     )
                     creditOweDao.updateCreditOwe(updatedEntity)
@@ -2359,6 +2428,7 @@ class ExpenseRepositoryImpl @Inject constructor(
             val resolvedUserId = if (isValidUuid(entry.userId)) entry.userId.trim() else authUid
             val preparedEntry = entry.copy(
                 userId = resolvedUserId,
+                personName = resolvedPersonName,
                 counterpartyId = counterpartyId,
                 counterpartyContact = normalizedContact ?: entry.counterpartyContact?.trim()?.ifBlank { null }
             )

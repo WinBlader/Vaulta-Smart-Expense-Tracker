@@ -69,6 +69,8 @@ fun AddCreditOweDialog(
     var pickedFromContactBook by rememberSaveable(initialEntity?.id) { mutableStateOf(false) }
     var isNameEditedManually by rememberSaveable(initialEntity?.id) { mutableStateOf(initialEntity != null) }
     var linkedUserMaskedContact by remember { mutableStateOf<String?>(null) }
+    var linkedViaSearchSuggestion by remember { mutableStateOf(false) }
+    var contactLookupNonce by remember { mutableIntStateOf(0) }
     var lookupResult by remember { mutableStateOf<com.waleed.vaulta.android.data.model.ContactLookupResult?>(null) }
     var isLookingUp by remember { mutableStateOf(false) }
     var searchSuggestions by remember { mutableStateOf<List<com.waleed.vaulta.android.data.model.VaultaUserSearchResult>>(emptyList()) }
@@ -96,17 +98,23 @@ fun AddCreditOweDialog(
                 personContact = cContact.trim()
                 pickedFromContactBook = true
                 isNameEditedManually = false
+                linkedViaSearchSuggestion = false
                 counterpartyId = null
                 lookupResult = null
                 linkedUserMaskedContact = null
+                contactLookupNonce++
             }
         )
     }
 
-    LaunchedEffect(personContact) {
+    LaunchedEffect(personContact, contactLookupNonce) {
         val trimmed = personContact.trim()
         val isInstantPick = pickedFromContactBook
         pickedFromContactBook = false
+        if (linkedViaSearchSuggestion && counterpartyId != null) {
+            isLookingUp = false
+            return@LaunchedEffect
+        }
         if (trimmed.length < 3 || trimmed.contains("*") || onLookupContact == null) {
             if (!trimmed.contains("*")) {
                 counterpartyId = null
@@ -121,6 +129,9 @@ fun AddCreditOweDialog(
         isLookingUp = true
         val res = onLookupContact(trimmed)
         isLookingUp = false
+        if (linkedViaSearchSuggestion && counterpartyId != null) {
+            return@LaunchedEffect
+        }
         lookupResult = res
         if (res.found && !res.userId.isNullOrBlank()) {
             counterpartyId = res.userId
@@ -271,6 +282,9 @@ fun AddCreditOweDialog(
                     onValueChange = {
                         personContact = it
                         linkedUserMaskedContact = null
+                        linkedViaSearchSuggestion = false
+                        counterpartyId = null
+                        lookupResult = null
                     },
                     label = { Text("Email or Phone (Optional for Sync)") },
                     placeholder = { Text("john@example.com or +1234567890") },
@@ -369,6 +383,7 @@ fun AddCreditOweDialog(
                                             personName = userResult.displayName
                                             counterpartyId = userResult.userId
                                             linkedUserMaskedContact = userResult.maskedContact
+                                            linkedViaSearchSuggestion = true
                                             searchSuggestions = emptyList()
                                             lookupResult = null
                                         }

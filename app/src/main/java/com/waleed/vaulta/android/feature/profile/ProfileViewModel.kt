@@ -319,13 +319,13 @@ class ProfileViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(showResetEverythingDialog = false)
                 viewModelScope.launch {
                     try {
+                        val userKey = sessionManager.getCurrentUserKey()
                         expenseRepository.clearCurrentUserData()
                         budgetRepository.setMonthlyBudget(0.0, emptyList())
-                        val userKey = sessionManager.getCurrentUserKey()
                         NotificationAccessHelper.resetAutoDetect(context, userKey)
                         _isAutoDetectEnabled.value = false
                         com.waleed.vaulta.android.widget.VaultaSnackbarController.show(
-                            message = "All data has been reset",
+                            message = "All data has been reset locally and in cloud",
                             durationMs = 3500L
                         )
                     } catch (e: Exception) {
@@ -347,23 +347,34 @@ class ProfileViewModel @Inject constructor(
             }
 
             is ProfileUiEvent.OnConfirmDeleteAccount -> {
-                _uiState.value = _uiState.value.copy(showDeleteAccountDialog = false)
+                _uiState.value = _uiState.value.copy(
+                    showDeleteAccountDialog = false,
+                    message = "Deleting account & clearing all data..."
+                )
                 viewModelScope.launch {
                     try {
-                        if (sessionManager.getCurrentUserKey() != "guest" && sessionManager.isLoggedIn()) {
-                            authRepository.deleteOwnAccount()
-                        }
-                        expenseRepository.clearCurrentUserData()
-                        sessionManager.wipeAllUserData()
-                        budgetRepository.setMonthlyBudget(0.0, emptyList())
                         val userKey = sessionManager.getCurrentUserKey()
+                        // 1. Delete user data locally (RoomDB) and in cloud BEFORE signing out or wiping session
+                        expenseRepository.clearCurrentUserData(wipeAllLocalTables = true)
+                        // 2. Delete Supabase auth account + profile + remaining cloud records if signed in
+                        if (userKey != "guest" && sessionManager.isLoggedIn()) {
+                            authRepository.deleteOwnAccount()
+                        } else {
+                            sessionManager.wipeAllUserData()
+                        }
                         NotificationAccessHelper.resetAutoDetect(context, userKey)
+                        NotificationAccessHelper.resetAutoDetect(context, "guest")
                         _isAutoDetectEnabled.value = false
+                        _uiState.value = _uiState.value.copy(message = null)
                         com.waleed.vaulta.android.utils.VaultaToast.show(message = "Account & all data deleted successfully.")
                         _navigationEvent.emit(ProfileNavigationEvent.NavigateToLogin)
                     } catch (e: Exception) {
                         android.util.Log.e("ProfileViewModel", "Account deletion error", e)
+                        try {
+                            expenseRepository.clearCurrentUserData(wipeAllLocalTables = true)
+                        } catch (_: Exception) {}
                         sessionManager.wipeAllUserData()
+                        _uiState.value = _uiState.value.copy(message = null)
                         com.waleed.vaulta.android.utils.VaultaToast.show(message = "Account deleted.")
                         _navigationEvent.emit(ProfileNavigationEvent.NavigateToLogin)
                     }

@@ -1,9 +1,50 @@
 -- ==============================================================================
--- VAULTA - COMPLETE SUPABASE SETUP & RLS SCHEMA (v1.5.14)
--- Covers: profiles, contact lookup/name resolution RPCs, transactions,
--- credit_owe, shared_splits, money_recaps, and account deletion cleanup.
+-- VAULTA - COMPLETE SUPABASE SETUP & RLS SCHEMA (v1.5.21)
+-- Covers: profiles, contact lookup/name resolution/search RPCs, transactions,
+-- credit_owe, shared_splits, updated_at triggers, money_recaps, and account deletion.
 -- Run this idempotent script in Supabase SQL Editor.
 -- ==============================================================================
+
+-- Ensure all required public.profiles columns exist cleanly
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='username') THEN
+        ALTER TABLE public.profiles ADD COLUMN username TEXT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='display_name') THEN
+        ALTER TABLE public.profiles ADD COLUMN display_name TEXT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='full_name') THEN
+        ALTER TABLE public.profiles ADD COLUMN full_name TEXT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='email') THEN
+        ALTER TABLE public.profiles ADD COLUMN email TEXT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='phone_number') THEN
+        ALTER TABLE public.profiles ADD COLUMN phone_number TEXT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='avatar_url') THEN
+        ALTER TABLE public.profiles ADD COLUMN avatar_url TEXT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='currency_code') THEN
+        ALTER TABLE public.profiles ADD COLUMN currency_code TEXT DEFAULT 'INR';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='monthly_budget') THEN
+        ALTER TABLE public.profiles ADD COLUMN monthly_budget NUMERIC(14, 2) DEFAULT 0.00;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='initial_balance') THEN
+        ALTER TABLE public.profiles ADD COLUMN initial_balance NUMERIC(14, 2) DEFAULT 0.00;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='current_balance') THEN
+        ALTER TABLE public.profiles ADD COLUMN current_balance NUMERIC(14, 2) DEFAULT 0.00;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='is_searchable') THEN
+        ALTER TABLE public.profiles ADD COLUMN is_searchable BOOLEAN DEFAULT TRUE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='privacy_policy_accepted') THEN
+        ALTER TABLE public.profiles ADD COLUMN privacy_policy_accepted BOOLEAN DEFAULT FALSE;
+    END IF;
+END $$;
 
 -- 0. Helper: Normalized email / phone contact match against current authenticated user
 CREATE OR REPLACE FUNCTION public.vaulta_contact_matches_current_user(contact_val TEXT)
@@ -11,7 +52,7 @@ RETURNS BOOLEAN
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, auth
 AS $$
 DECLARE
     clean_contact TEXT := LOWER(TRIM(COALESCE(contact_val, '')));
@@ -26,17 +67,29 @@ BEGIN
     END IF;
 
     SELECT
-        LOWER(TRIM(COALESCE(p.email, auth.jwt()->>'email', ''))),
-        REGEXP_REPLACE(COALESCE(p.phone_number, ''), '\D', '', 'g')
+        LOWER(TRIM(COALESCE(NULLIF(p.email, ''), u.email, auth.jwt()->>'email', ''))),
+        REGEXP_REPLACE(
+            COALESCE(
+                NULLIF(NULLIF(p.phone_number, ''), 'EMPTY'),
+                NULLIF(u.phone, ''),
+                NULLIF(u.raw_user_meta_data->>'phone_number', ''),
+                ''
+            ),
+            '\D', '', 'g'
+        )
     INTO my_email, my_phone_digits
-    FROM public.profiles p
-    WHERE p.id = auth.uid();
+    FROM auth.users u
+    LEFT JOIN public.profiles p ON p.id = u.id
+    WHERE u.id = auth.uid();
 
     IF my_email IS NULL THEN
         my_email := LOWER(TRIM(COALESCE(auth.jwt()->>'email', '')));
     END IF;
     IF my_phone_digits IS NULL THEN
         my_phone_digits := '';
+    END IF;
+    IF my_phone_digits = '' AND my_email LIKE '%@vaulta.app' THEN
+        my_phone_digits := REGEXP_REPLACE(SPLIT_PART(my_email, '@', 1), '\D', '', 'g');
     END IF;
 
     IF clean_contact LIKE '%@%' AND my_email <> '' AND clean_contact = my_email THEN
@@ -270,14 +323,75 @@ $$;
 REVOKE ALL ON FUNCTION public.get_vaulta_user_names(UUID[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_vaulta_user_names(UUID[]) TO authenticated;
 
--- 6. SECURITY DEFINER RPC: Lookup registered user by normalized email or last-10-digit phone regardless of is_searchable
+-- 6. SECURITY DEFINER RPCs: Phone lookup, Contact lookup & Friend search
+DROP FUNCTION IF EXISTS public.find_vaulta_user_by_phone(TEXT);
+CREATE OR REPLACE FUNCTION public.find_vaulta_user_by_phone(p_phone TEXT)
+RETURNS TABLE (
+    id UUID,
+    display_name TEXT,
+    full_name TEXT,
+    username TEXT,
+    phone_number TEXT,
+    avatar_url TEXT
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+    p_digits TEXT := REGEXP_REPLACE(COALESCE(p_phone, ''), '\D', '', 'g');
+    p_last10 TEXT := CASE WHEN LENGTH(REGEXP_REPLACE(COALESCE(p_phone, ''), '\D', '', 'g')) >= 10
+        THEN RIGHT(REGEXP_REPLACE(COALESCE(p_phone, ''), '\D', '', 'g'), 10)
+        ELSE '' END;
+BEGIN
+    IF auth.uid() IS NULL OR p_digits = '' THEN
+        RETURN;
+    END IF;
+
+    RETURN QUERY
+    SELECT
+        p.id,
+        COALESCE(
+            NULLIF(NULLIF(TRIM(p.display_name), ''), 'Vaulta User'),
+            NULLIF(NULLIF(TRIM(p.full_name), ''), 'Vaulta User'),
+            NULLIF(NULLIF(TRIM(p.username), ''), 'Vaulta User')
+        ) AS display_name,
+        p.full_name,
+        p.username,
+        COALESCE(
+            NULLIF(NULLIF(p.phone_number, ''), 'EMPTY'),
+            NULLIF(u.phone, ''),
+            NULLIF(u.raw_user_meta_data->>'phone_number', '')
+        ) AS phone_number,
+        p.avatar_url
+    FROM public.profiles p
+    LEFT JOIN auth.users u ON u.id = p.id
+    WHERE COALESCE(p.is_searchable, TRUE) = TRUE
+      AND (
+          REGEXP_REPLACE(COALESCE(NULLIF(p.phone_number, 'EMPTY'), u.phone, u.raw_user_meta_data->>'phone_number', ''), '\D', '', 'g') = p_digits
+          OR (
+              p_last10 <> ''
+              AND LENGTH(REGEXP_REPLACE(COALESCE(NULLIF(p.phone_number, 'EMPTY'), u.phone, u.raw_user_meta_data->>'phone_number', ''), '\D', '', 'g')) >= 10
+              AND RIGHT(REGEXP_REPLACE(COALESCE(NULLIF(p.phone_number, 'EMPTY'), u.phone, u.raw_user_meta_data->>'phone_number', ''), '\D', '', 'g'), 10) = p_last10
+          )
+          OR LOWER(TRIM(COALESCE(p.email, u.email, ''))) = (p_digits || '@vaulta.app')
+          OR (p_last10 <> '' AND LOWER(TRIM(COALESCE(p.email, u.email, ''))) = (p_last10 || '@vaulta.app'))
+      )
+    LIMIT 1;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.find_vaulta_user_by_phone(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.find_vaulta_user_by_phone(TEXT) TO authenticated;
+
 DROP FUNCTION IF EXISTS public.lookup_vaulta_contact(TEXT);
 CREATE OR REPLACE FUNCTION public.lookup_vaulta_contact(p_query TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, auth
 AS $$
 DECLARE
     clean_q TEXT := TRIM(COALESCE(p_query, ''));
@@ -296,19 +410,57 @@ BEGIN
         p.full_name,
         p.display_name,
         p.username,
-        p.email,
-        p.phone_number
+        COALESCE(NULLIF(p.email, ''), u.email) AS email,
+        COALESCE(
+            NULLIF(NULLIF(p.phone_number, ''), 'EMPTY'),
+            NULLIF(u.phone, ''),
+            NULLIF(u.raw_user_meta_data->>'phone_number', '')
+        ) AS phone_number
     INTO matched_row
     FROM public.profiles p
+    LEFT JOIN auth.users u ON u.id = p.id
     WHERE (
-        clean_q LIKE '%@%' AND LOWER(TRIM(COALESCE(p.email, ''))) = lower_q
+        clean_q LIKE '%@%' AND LOWER(TRIM(COALESCE(p.email, u.email, ''))) = lower_q
     ) OR (
         clean_q NOT LIKE '%@%' AND q_digits <> '' AND (
-            REGEXP_REPLACE(COALESCE(p.phone_number, ''), '\D', '', 'g') = q_digits
-            OR (q_last10 <> '' AND LENGTH(REGEXP_REPLACE(COALESCE(p.phone_number, ''), '\D', '', 'g')) >= 10 AND RIGHT(REGEXP_REPLACE(COALESCE(p.phone_number, ''), '\D', '', 'g'), 10) = q_last10)
+            REGEXP_REPLACE(COALESCE(NULLIF(p.phone_number, 'EMPTY'), u.phone, u.raw_user_meta_data->>'phone_number', ''), '\D', '', 'g') = q_digits
+            OR (
+                q_last10 <> ''
+                AND LENGTH(REGEXP_REPLACE(COALESCE(NULLIF(p.phone_number, 'EMPTY'), u.phone, u.raw_user_meta_data->>'phone_number', ''), '\D', '', 'g')) >= 10
+                AND RIGHT(REGEXP_REPLACE(COALESCE(NULLIF(p.phone_number, 'EMPTY'), u.phone, u.raw_user_meta_data->>'phone_number', ''), '\D', '', 'g'), 10) = q_last10
+            )
+            OR LOWER(TRIM(COALESCE(p.email, u.email, ''))) = (q_digits || '@vaulta.app')
+            OR (q_last10 <> '' AND LOWER(TRIM(COALESCE(p.email, u.email, ''))) = (q_last10 || '@vaulta.app'))
         )
     )
     LIMIT 1;
+
+    IF NOT FOUND THEN
+        SELECT
+            u.id,
+            u.raw_user_meta_data->>'full_name' AS full_name,
+            u.raw_user_meta_data->>'name' AS display_name,
+            u.raw_user_meta_data->>'username' AS username,
+            u.email AS email,
+            COALESCE(NULLIF(u.phone, ''), NULLIF(u.raw_user_meta_data->>'phone_number', '')) AS phone_number
+        INTO matched_row
+        FROM auth.users u
+        WHERE (
+            clean_q LIKE '%@%' AND LOWER(TRIM(COALESCE(u.email, ''))) = lower_q
+        ) OR (
+            clean_q NOT LIKE '%@%' AND q_digits <> '' AND (
+                REGEXP_REPLACE(COALESCE(u.phone, u.raw_user_meta_data->>'phone_number', ''), '\D', '', 'g') = q_digits
+                OR (
+                    q_last10 <> ''
+                    AND LENGTH(REGEXP_REPLACE(COALESCE(u.phone, u.raw_user_meta_data->>'phone_number', ''), '\D', '', 'g')) >= 10
+                    AND RIGHT(REGEXP_REPLACE(COALESCE(u.phone, u.raw_user_meta_data->>'phone_number', ''), '\D', '', 'g'), 10) = q_last10
+                )
+                OR LOWER(TRIM(COALESCE(u.email, ''))) = (q_digits || '@vaulta.app')
+                OR (q_last10 <> '' AND LOWER(TRIM(COALESCE(u.email, ''))) = (q_last10 || '@vaulta.app'))
+            )
+        )
+        LIMIT 1;
+    END IF;
 
     IF NOT FOUND THEN
         RETURN jsonb_build_object('found', FALSE);
@@ -337,6 +489,67 @@ $$;
 
 REVOKE ALL ON FUNCTION public.lookup_vaulta_contact(TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.lookup_vaulta_contact(TEXT) TO authenticated;
+
+DROP FUNCTION IF EXISTS public.search_vaulta_users(TEXT);
+CREATE OR REPLACE FUNCTION public.search_vaulta_users(p_query TEXT)
+RETURNS TABLE (
+    user_id UUID,
+    display_name TEXT,
+    masked_contact TEXT
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+    clean_q TEXT := TRIM(COALESCE(p_query, ''));
+    lower_q TEXT := LOWER(TRIM(COALESCE(p_query, '')));
+    q_digits TEXT := REGEXP_REPLACE(COALESCE(p_query, ''), '\D', '', 'g');
+    q_last10 TEXT := CASE WHEN LENGTH(REGEXP_REPLACE(COALESCE(p_query, ''), '\D', '', 'g')) >= 10 THEN RIGHT(REGEXP_REPLACE(COALESCE(p_query, ''), '\D', '', 'g'), 10) ELSE '' END;
+BEGIN
+    IF auth.uid() IS NULL OR LENGTH(clean_q) < 2 THEN
+        RETURN;
+    END IF;
+
+    RETURN QUERY
+    SELECT
+        p.id AS user_id,
+        COALESCE(
+            NULLIF(NULLIF(TRIM(p.full_name), ''), 'Vaulta User'),
+            NULLIF(NULLIF(TRIM(p.display_name), ''), 'Vaulta User'),
+            NULLIF(NULLIF(TRIM(p.username), ''), 'Vaulta User'),
+            NULLIF(SPLIT_PART(COALESCE(p.email, ''), '@', 1), ''),
+            'Member'
+        ) AS display_name,
+        CASE
+            WHEN COALESCE(NULLIF(p.phone_number, ''), 'EMPTY') NOT IN ('', 'EMPTY') THEN
+                '******' || RIGHT(REGEXP_REPLACE(p.phone_number, '\D', '', 'g'), 4)
+            WHEN COALESCE(p.email, '') <> '' AND p.email NOT LIKE '%@vaulta.app' THEN
+                LEFT(SPLIT_PART(p.email, '@', 1), 2) || '***@' || SPLIT_PART(p.email, '@', 2)
+            WHEN p.email LIKE '%@vaulta.app' THEN
+                '******' || RIGHT(SPLIT_PART(p.email, '@', 1), 4)
+            ELSE ''
+        END AS masked_contact
+    FROM public.profiles p
+    LEFT JOIN auth.users u ON u.id = p.id
+    WHERE p.id <> auth.uid()
+      AND COALESCE(p.is_searchable, TRUE) = TRUE
+      AND (
+          LOWER(COALESCE(p.full_name, '')) LIKE '%' || lower_q || '%'
+          OR LOWER(COALESCE(p.display_name, '')) LIKE '%' || lower_q || '%'
+          OR LOWER(COALESCE(p.username, '')) LIKE '%' || lower_q || '%'
+          OR LOWER(COALESCE(p.email, '')) LIKE '%' || lower_q || '%'
+          OR (q_digits <> '' AND REGEXP_REPLACE(COALESCE(NULLIF(p.phone_number, 'EMPTY'), u.phone, u.raw_user_meta_data->>'phone_number', ''), '\D', '', 'g') LIKE '%' || q_digits || '%')
+          OR (q_last10 <> '' AND LENGTH(REGEXP_REPLACE(COALESCE(NULLIF(p.phone_number, 'EMPTY'), u.phone, u.raw_user_meta_data->>'phone_number', ''), '\D', '', 'g')) >= 10
+              AND RIGHT(REGEXP_REPLACE(COALESCE(NULLIF(p.phone_number, 'EMPTY'), u.phone, u.raw_user_meta_data->>'phone_number', ''), '\D', '', 'g'), 10) = q_last10)
+      )
+    LIMIT 10;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.search_vaulta_users(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.search_vaulta_users(TEXT) TO authenticated;
 
 -- 7. Supabase Realtime Publication & REPLICA IDENTITY FULL for instant Credit/Owe, Split & Transaction sync
 ALTER TABLE public.credit_owe REPLICA IDENTITY FULL;
@@ -373,7 +586,7 @@ RETURNS TABLE(profile_id UUID, resolved_name TEXT)
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, auth
 AS $$
 DECLARE
     clean_q TEXT := TRIM(COALESCE(p_contact, ''));
@@ -394,20 +607,23 @@ BEGIN
             NULLIF(NULLIF(TRIM(p.full_name), ''), 'Vaulta User'),
             NULLIF(NULLIF(TRIM(p.display_name), ''), 'Vaulta User'),
             NULLIF(NULLIF(TRIM(p.username), ''), 'Vaulta User'),
-            NULLIF(SPLIT_PART(COALESCE(p.email, ''), '@', 1), ''),
-            NULLIF(TRIM(p.phone_number), '')
+            NULLIF(SPLIT_PART(COALESCE(p.email, u.email, ''), '@', 1), ''),
+            NULLIF(TRIM(COALESCE(NULLIF(p.phone_number, 'EMPTY'), u.phone, '')), '')
         ) AS resolved_name
     FROM public.profiles p
+    LEFT JOIN auth.users u ON u.id = p.id
     WHERE (
-        clean_q LIKE '%@%' AND LOWER(TRIM(COALESCE(p.email, ''))) = lower_q
+        clean_q LIKE '%@%' AND LOWER(TRIM(COALESCE(p.email, u.email, ''))) = lower_q
     ) OR (
         clean_q NOT LIKE '%@%' AND q_digits <> '' AND (
-            REGEXP_REPLACE(COALESCE(p.phone_number, ''), '\D', '', 'g') = q_digits
+            REGEXP_REPLACE(COALESCE(NULLIF(p.phone_number, 'EMPTY'), u.phone, u.raw_user_meta_data->>'phone_number', ''), '\D', '', 'g') = q_digits
             OR (
                 q_last10 <> ''
-                AND LENGTH(REGEXP_REPLACE(COALESCE(p.phone_number, ''), '\D', '', 'g')) >= 10
-                AND RIGHT(REGEXP_REPLACE(COALESCE(p.phone_number, ''), '\D', '', 'g'), 10) = q_last10
+                AND LENGTH(REGEXP_REPLACE(COALESCE(NULLIF(p.phone_number, 'EMPTY'), u.phone, u.raw_user_meta_data->>'phone_number', ''), '\D', '', 'g')) >= 10
+                AND RIGHT(REGEXP_REPLACE(COALESCE(NULLIF(p.phone_number, 'EMPTY'), u.phone, u.raw_user_meta_data->>'phone_number', ''), '\D', '', 'g'), 10) = q_last10
             )
+            OR LOWER(TRIM(COALESCE(p.email, u.email, ''))) = (q_digits || '@vaulta.app')
+            OR (q_last10 <> '' AND LOWER(TRIM(COALESCE(p.email, u.email, ''))) = (q_last10 || '@vaulta.app'))
         )
     )
     LIMIT 1;

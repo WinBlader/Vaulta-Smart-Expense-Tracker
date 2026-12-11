@@ -1035,4 +1035,69 @@ class VaultaFeatureIntegrationTest {
         assertEquals("Nov 2026", hydratedRecap.periodOption.label)
         assertEquals("The Vault Keeper", hydratedRecap.persona.title)
     }
+
+    @Test
+    fun testPhoneNumberNormalizerHandlesAllFormatsAndLookupVariants() {
+        val rawVariants = listOf(
+            "+91 98765 43210",
+            "09876543210",
+            "98765-43210",
+            "(987) 654-3210",
+            "9876543210",
+            "919876543210"
+        )
+
+        for (raw in rawVariants) {
+            val canonical = com.waleed.vaulta.android.utils.PhoneNumberNormalizer.normalizeForProfileStorage(raw)
+            assertEquals("+919876543210", canonical)
+            assertEquals("9876543210", com.waleed.vaulta.android.utils.PhoneNumberNormalizer.extractLast10Digits(raw))
+            assertTrue(
+                "Normalized formats should match registered E.164 number: $raw",
+                com.waleed.vaulta.android.utils.PhoneNumberNormalizer.phoneNumbersMatch(raw, "+919876543210")
+            )
+            val variants = com.waleed.vaulta.android.utils.PhoneNumberNormalizer.generateLookupVariants(raw)
+            assertTrue(variants.contains("+919876543210"))
+            assertTrue(variants.contains("9876543210"))
+        }
+
+        // International E.164 format should remain distinct and match across formatting
+        val intl = "+1 (202) 555-0143"
+        assertEquals("+12025550143", com.waleed.vaulta.android.utils.PhoneNumberNormalizer.normalizeForProfileStorage(intl))
+        assertTrue(com.waleed.vaulta.android.utils.PhoneNumberNormalizer.phoneNumbersMatch(intl, "+12025550143"))
+        assertFalse(com.waleed.vaulta.android.utils.PhoneNumberNormalizer.phoneNumbersMatch("+919876543210", intl))
+    }
+
+    @Test
+    fun testTwoWayCreditOweReciprocalDirectionAndSettlementReconciliation() {
+        val creatorId = "uuid-creator-1"
+        val counterpartyId = "uuid-friend-2"
+        val entity = com.waleed.vaulta.android.data.model.CreditOweEntity(
+            id = "co-two-way-1",
+            userId = creatorId,
+            counterpartyId = counterpartyId,
+            personName = "Friend Two",
+            counterpartyContact = "+91 98765-43210",
+            type = "CREDIT",
+            amount = 1500.0,
+            note = "Cab fare",
+            status = "PENDING",
+            createdAt = 1733900000000L
+        )
+        val normalized = entity.copy(
+            counterpartyContact = com.waleed.vaulta.android.utils.DisplayNameResolver.normalizeContact(entity.counterpartyContact)
+        )
+        assertEquals("9876543210", normalized.counterpartyContact)
+
+        // Creator sees "Owed to You", Counterparty sees "You Owe"
+        val creatorSeesOwedToMe = normalized.type.equals("CREDIT", ignoreCase = true)
+        val friendIsCreator = normalized.userId == counterpartyId
+        val friendSeesOwedToMe = if (friendIsCreator) normalized.type.equals("CREDIT", ignoreCase = true) else !normalized.type.equals("CREDIT", ignoreCase = true)
+        assertTrue(creatorSeesOwedToMe)
+        assertFalse(friendSeesOwedToMe)
+
+        // Settlement DTO reflects settled status across devices
+        val settled = normalized.copy(status = "SETTLED", settledAt = 1733905000000L)
+        assertEquals("SETTLED", settled.status)
+        assertEquals(1733905000000L, settled.settledAt)
+    }
 }

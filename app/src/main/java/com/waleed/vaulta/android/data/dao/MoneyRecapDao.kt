@@ -31,6 +31,9 @@ interface MoneyRecapDao {
     @Query("DELETE FROM money_recaps WHERE userId = :userId")
     suspend fun deleteMoneyRecapsForUser(userId: String)
 
+    @Query("DELETE FROM money_recaps")
+    suspend fun clearAll()
+
     @Query("SELECT * FROM money_recaps WHERE isSynced = 0 AND userId = :userId")
     suspend fun getUnsyncedMoneyRecaps(userId: String): List<MoneyRecapEntity>
 

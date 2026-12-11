@@ -51,7 +51,7 @@
 ### 2. 🤝 Split Bills & Shared Credit / Owe Ledger
 - **Group Bill Splitting:** Split bills among multiple participants using either **Equal Split** or **Custom Split** amounts, with an option to log your personal share separately.
 - **Dedicated Credit & Owe Ledger:** Keep money owed to you and money you owe separated from personal expense budgets while still reflecting real obligations in net balance calculations.
-- **Contacts & Real-Time Cross-User Sync:** Pick participants effortlessly from device contacts, automatically resolve registered Vaulta display names, batch-sync group splits reliably, and receive instant cross-device updates via real-time cloud synchronization and offline outbox retry.
+- **Contacts & Real-Time Two-Way Sync:** Pick participants effortlessly from device contacts, normalize phone formats automatically across country codes and spacing (`PhoneNumberNormalizer`), resolve registered Vaulta profiles reliably, batch-sync group splits and Credit/Owe entries to RoomDB + cloud in real time, and apply offline settlements seamlessly.
 - **Flexible Settlements:** Settle individual entries, settle entire split groups in one tap, or apply custom partial settlement amounts.
 
 ### 3. ⚡ On-Device Smart UPI, Bank & Email Alert Auto-Detection
@@ -229,7 +229,7 @@ Vaulta-Smart-Expense-Tracker/
    *(If backend keys are omitted, Vaulta still builds and runs cleanly in offline Guest Mode.)*
 
 3. **Optional Cloud Backend Setup:**
-   If connecting your own Supabase project, run [`SUPABASE_SETUP.sql`](SUPABASE_SETUP.sql) in the Supabase SQL Editor to configure tables, Row Level Security policies, and lookup/cleanup RPC functions.
+   If connecting your own Supabase project, run [`SUPABASE_SETUP.sql`](SUPABASE_SETUP.sql) in the Supabase SQL Editor to configure tables, normalized phone/contact lookup RPCs (`find_vaulta_user_by_phone`, `lookup_vaulta_contact`, `search_vaulta_users`), Row Level Security policies, and realtime two-way sync.
 
 4. **Install from Google Play or Build Locally:**
    - **Google Play:** [Install Vaulta on Google Play](https://play.google.com/store/apps/details?id=com.waleed.vaulta.android)

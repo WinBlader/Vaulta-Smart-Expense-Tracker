@@ -45,6 +45,9 @@ interface CreditOweDao {
     @Query("DELETE FROM credit_owe WHERE user_id = :userId OR counterparty_id = :userId")
     suspend fun deleteCreditOweForUser(userId: String)
 
+    @Query("DELETE FROM credit_owe")
+    suspend fun clearAll()
+
     @Query("SELECT * FROM credit_owe WHERE is_synced = 0")
     suspend fun getUnsyncedCreditOwe(): List<CreditOweEntity>
 
