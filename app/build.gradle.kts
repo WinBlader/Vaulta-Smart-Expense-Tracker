@@ -27,8 +27,8 @@ android {
         applicationId = "com.waleed.vaulta.android"
         minSdk = 24
         targetSdk = 36
-        versionCode = 45
-        versionName = "1.5.25"
+        versionCode = 46
+        versionName = "1.5.26"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

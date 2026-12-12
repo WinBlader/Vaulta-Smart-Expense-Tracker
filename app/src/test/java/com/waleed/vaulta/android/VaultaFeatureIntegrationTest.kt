@@ -1193,5 +1193,73 @@ class VaultaFeatureIntegrationTest {
         assertEquals("₹0.00", emptySummary.totalBalanceFormatted)
         assertEquals("₹0.00", emptySummary.todayExpenseFormatted)
         assertEquals("₹0.00", emptySummary.monthExpenseFormatted)
+        assertFalse(emptySummary.hasBudgetConfigured)
+        assertEquals("Monthly budget: Not set", emptySummary.budgetStatusText)
+    }
+
+    @Test
+    fun testVaultaWidgetComputesMonthlyBudgetProgressAndCreditOweSnapshot() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 12, 12, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val nowMs = cal.timeInMillis
+        val todayStr = com.waleed.vaulta.android.utils.Utils.formatDateToHumanReadableForm(nowMs)
+        val inrCurrency = com.waleed.vaulta.android.data.CurrencyManager.supportedCurrencies.first { it.code == "INR" }
+
+        val expenses = listOf(
+            ExpenseEntity(id = 1, title = "Groceries", amount = 2500.0, date = todayStr, type = "Expense")
+        )
+        val creditOwes = listOf(
+            com.waleed.vaulta.android.data.model.CreditOweEntity(
+                id = "co-w1", userId = "uid-me", counterpartyId = "uid-friend",
+                personName = "Friend 1", type = "CREDIT", amount = 1200.0, status = "PENDING", createdAt = nowMs
+            ),
+            com.waleed.vaulta.android.data.model.CreditOweEntity(
+                id = "co-w2", userId = "uid-other", counterpartyId = "uid-me",
+                personName = "Creator", type = "CREDIT", amount = 450.0, status = "PENDING", createdAt = nowMs
+            ),
+            com.waleed.vaulta.android.data.model.CreditOweEntity(
+                id = "co-w3", userId = "uid-me", counterpartyId = "uid-friend2",
+                personName = "Friend 2", type = "OWE", amount = 300.0, status = "SETTLED", createdAt = nowMs
+            )
+        )
+        val sharedSplits = listOf(
+            com.waleed.vaulta.android.data.model.SharedSplitEntity(
+                id = "sp-w1", groupId = "g1", title = "Dinner", totalAmount = 1500.0, splitAmount = 500.0,
+                creatorId = "uid-me", creatorName = "Me", counterpartyId = "uid-friend", counterpartyName = "Friend 1",
+                direction = "OWED_TO_CREATOR", status = "PENDING", timestamp = nowMs
+            )
+        )
+
+        val summary = com.waleed.vaulta.android.appwidget.VaultaWidgetCalculator.computeSummary(
+            expenses = expenses,
+            userBalance = null,
+            initialBalance = 10000.0,
+            currency = inrCurrency,
+            nowMillis = nowMs,
+            creditOwes = creditOwes,
+            sharedSplits = sharedSplits,
+            userKey = "uid-me",
+            monthlyBudget = 5000.0
+        )
+
+        assertTrue(summary.hasBudgetConfigured)
+        assertEquals(50, summary.budgetProgressPercent)
+        assertEquals("Budget: ₹2,500.00 left (50%)", summary.budgetStatusText)
+        assertEquals("₹1,700.00", summary.owedToYouFormatted) // 1200 + 500
+        assertEquals("₹450.00", summary.youOweFormatted) // 450 (settled 300 excluded)
+
+        // Over-budget check
+        val overBudget = com.waleed.vaulta.android.appwidget.VaultaWidgetCalculator.computeSummary(
+            expenses = listOf(ExpenseEntity(id = 2, title = "Rent", amount = 6200.0, date = todayStr, type = "Expense")),
+            userBalance = null,
+            initialBalance = 10000.0,
+            currency = inrCurrency,
+            nowMillis = nowMs,
+            monthlyBudget = 5000.0
+        )
+        assertEquals(100, overBudget.budgetProgressPercent)
+        assertEquals("Over budget by ₹1,200.00", overBudget.budgetStatusText)
     }
 }

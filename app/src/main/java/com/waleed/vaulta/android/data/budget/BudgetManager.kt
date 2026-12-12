@@ -95,6 +95,7 @@ class BudgetManager @Inject constructor(
         if (sessionManager.getCurrentUserKey() == userKey) {
             _monthlyBudget.value = validAmount
         }
+        com.waleed.vaulta.android.appwidget.WidgetUpdateHelper.refreshWidgets(context)
     }
 
     suspend fun syncPendingBudgetToCloud(authUid: String? = null) {
@@ -129,6 +130,7 @@ class BudgetManager @Inject constructor(
             .putBoolean(getBudgetPendingSyncKey(userKey), userKey != "guest" && userKey.isNotBlank())
             .apply()
         _monthlyBudget.value = validAmount
+        com.waleed.vaulta.android.appwidget.WidgetUpdateHelper.refreshWidgets(context)
 
         val currentSpend = calculateCurrentMonthSpends(currentExpenses)
         if (validAmount <= 0.0 || currentSpend <= validAmount) {

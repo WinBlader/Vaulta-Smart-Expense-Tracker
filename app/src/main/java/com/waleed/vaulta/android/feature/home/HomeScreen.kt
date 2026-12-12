@@ -96,7 +96,12 @@ import com.waleed.vaulta.android.utils.Utils
 
 
 @Composable
-fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltViewModel()) {
+fun HomeScreen(
+    navController: NavController,
+    viewModel: HomeViewModel = hiltViewModel(),
+    pendingWidgetAction: String? = null,
+    onWidgetActionConsumed: () -> Unit = {}
+) {
     LaunchedEffect(Unit) {
         viewModel.navigationEvent.collect { event ->
             when (event) {
@@ -143,6 +148,19 @@ fun HomeScreen(navController: NavController, viewModel: HomeViewModel = hiltView
 
     LaunchedEffect(Unit) {
         viewModel.syncData()
+    }
+
+    LaunchedEffect(pendingWidgetAction) {
+        when (pendingWidgetAction) {
+            com.waleed.vaulta.android.appwidget.VaultaHomeWidgetProvider.ACTION_SPLIT_BILL -> {
+                showSplitBillDialog = true
+                onWidgetActionConsumed()
+            }
+            com.waleed.vaulta.android.appwidget.VaultaHomeWidgetProvider.ACTION_CREDIT_OWE -> {
+                showAddCreditOweDialog = true
+                onWidgetActionConsumed()
+            }
+        }
     }
 
     actionMenuItem?.let { item ->

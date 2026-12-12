@@ -65,19 +65,41 @@ fun NavHostScreen(
     val currentRoute = navBackStackEntry.value?.destination?.route
 
     androidx.compose.runtime.LaunchedEffect(pendingWidgetAction, currentRoute) {
-        if (pendingWidgetAction == com.waleed.vaulta.android.appwidget.VaultaHomeWidgetProvider.ACTION_ADD_EXPENSE &&
-            currentRoute != null &&
+        val action = pendingWidgetAction ?: return@LaunchedEffect
+        val isPostAuth = currentRoute != null &&
             currentRoute != NavRouts.splash &&
             currentRoute != NavRouts.login &&
             currentRoute != "/signup" &&
             currentRoute != NavRouts.privacy_policy_consent
-        ) {
-            onWidgetActionConsumed()
-            if (currentRoute != "/add_exp") {
-                navController.navigate("/add_exp") {
-                    launchSingleTop = true
+        if (!isPostAuth) return@LaunchedEffect
+
+        when (action) {
+            com.waleed.vaulta.android.appwidget.VaultaHomeWidgetProvider.ACTION_ADD_EXPENSE -> {
+                onWidgetActionConsumed()
+                if (currentRoute != "/add_exp") {
+                    navController.navigate("/add_exp") {
+                        launchSingleTop = true
+                    }
                 }
             }
+            com.waleed.vaulta.android.appwidget.VaultaHomeWidgetProvider.ACTION_ADD_INCOME -> {
+                onWidgetActionConsumed()
+                if (currentRoute != "/add_income") {
+                    navController.navigate("/add_income") {
+                        launchSingleTop = true
+                    }
+                }
+            }
+            com.waleed.vaulta.android.appwidget.VaultaHomeWidgetProvider.ACTION_SPLIT_BILL,
+            com.waleed.vaulta.android.appwidget.VaultaHomeWidgetProvider.ACTION_CREDIT_OWE -> {
+                if (currentRoute != "/home") {
+                    navController.navigate("/home") {
+                        popUpTo(NavRouts.home) { inclusive = false }
+                        launchSingleTop = true
+                    }
+                }
+            }
+            else -> onWidgetActionConsumed()
         }
     }
 
@@ -128,7 +150,11 @@ fun NavHostScreen(
 
                 composable(route = "/home") {
                     bottomBarVisibility = true
-                    HomeScreen(navController)
+                    HomeScreen(
+                        navController = navController,
+                        pendingWidgetAction = pendingWidgetAction,
+                        onWidgetActionConsumed = onWidgetActionConsumed
+                    )
                 }
 
                 composable(route = "/add_income") {

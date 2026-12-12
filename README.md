@@ -45,7 +45,7 @@
 ### 1. 💸 Expense, Income & Balance Tracking
 - **Fast Cash Flow Entry:** Dedicated entry screens for expenses and income with quick category presets, custom merchant/project titles, optional notes, and date selection.
 - **Total & Opening Balance Control:** View live net balance computed across opening balance, income, expenses, and settled/pending credit obligations without distorting monthly spending analytics.
-- **Home Screen Widget:** Resizable Android Home Screen Widget (`Vaulta Finance Summary`) showing live Total Balance, Today's spends, and Monthly expenses in your chosen currency with one-tap dashboard access and a `+ Add Expense` quick shortcut.
+- **Home Screen Widget:** Resizable `4x3` Android Home Screen Widget (`Vaulta Finance Summary`, supporting both horizontal & vertical resizing with compact and expanded layouts) showing live Total Balance, Today's & Monthly expenses, Monthly Budget progress bar, `Owed to You` / `You Owe` totals, and 4 direct quick-action shortcuts (`+ Expense`, `+ Income`, `Split`, `Credit`).
 - **Multi-Currency Support (178 Countries):** Switch seamlessly across **178 country currency options** (spanning Rupee, Dollar, Pound, Riyal, Dirham, Dinar, Euro, and local regional currencies) with instant country/code search from profile settings.
 - **Safe Editing & Deletion:** Inspect full details, edit any record in place, or delete via swipe or long-press menu with confirmation dialogs and instant Undo support.
 
@@ -73,7 +73,7 @@
 - **Multiple Sign-In Options:** Supports Google Sign-In (AndroidX Credential Manager), Email & Password, Mobile Number & Password with international country code support, and Email/Phone OTP.
 - **Offline Guest Mode:** Full local functionality without creating an account or requiring network access.
 - **Account-Scoped Cloud Backup & Client-Side AES-256-GCM Encryption:** Authenticated accounts synchronize transactions, Credit/Owe ledgers, shared splits, money recaps, balances, and budget settings across devices via a secure backend with automatic background retry via WorkManager. Descriptive text payloads (`title`, `category`, `note`, split/credit descriptions & display names, and Money Recap summaries) are encrypted client-side on-device using **AES-256-GCM** (`enc:v1:...` with per-record random 12-byte IVs) before upload—with automatic background backfill for legacy plaintext cloud rows—while RoomDB stays plaintext locally for fast search, widgets, analytics, and exports.
-- **One-Tap Home Screen Widget Pinning:** Add the `Vaulta Finance Summary` widget directly from `Profile → Add Home Screen Widget` (with guided launcher fallback on OEM launchers such as MIUI/HyperOS).
+- **One-Tap Home Screen Widget Pinning:** Add the `Vaulta Finance Summary` widget directly from `Profile → Add Home Screen Widget` (with repeat-safe launcher prompting and an `"Open Home Screen"` guided helper for OEM launchers such as MIUI/HyperOS).
 - **Full Data Control:** Reset local workspace data anytime or permanently delete your account and associated cloud data directly from the Profile screen.
 
 ---

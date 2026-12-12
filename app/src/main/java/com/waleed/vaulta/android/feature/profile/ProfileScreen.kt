@@ -112,6 +112,8 @@ fun ProfileScreen(
     val isSearchable by viewModel.isSearchable.collectAsStateWithLifecycle()
     var showCurrencyDialog by remember { mutableStateOf(false) }
     var showWidgetGuideDialog by remember { mutableStateOf(false) }
+    var widgetPinRequestNonce by remember { mutableStateOf(0) }
+    var widgetAlreadyPinnedHint by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
 
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
@@ -609,19 +611,18 @@ fun ProfileScreen(
                     .background(Zinc)
                     .statusBarsPadding()
             ) {
-                // Top bar header with Back button, Title and Edit action
-                Row(
+                // Top bar header with Back button, mathematically centered Title and Edit/Logout actions
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp)
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 16.dp)
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.ic_back),
                         contentDescription = "Back",
                         modifier = Modifier
+                            .align(Alignment.CenterStart)
                             .size(24.dp)
                             .clickable { navController.popBackStack() },
                         colorFilter = ColorFilter.tint(Color.White)
@@ -630,9 +631,13 @@ fun ProfileScreen(
                         text = "Profile",
                         style = Typography.titleLarge,
                         color = Color.White,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.Center)
                     )
                     Row(
+                        modifier = Modifier.align(Alignment.CenterEnd),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1173,7 +1178,7 @@ fun ProfileScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     ExpenseTextView(
-                        text = "Pin live Total Balance, Today's spends, Monthly expenses, and + Add Expense right on your Home screen",
+                        text = "Pin live Total Balance, Monthly Budget progress, Credit/Owe snapshot & 4 quick actions (+ Expense, + Income, Split, Credit)",
                         fontSize = 13.sp,
                         color = LightGrey,
                         lineHeight = 18.sp
@@ -1182,18 +1187,40 @@ fun ProfileScreen(
 
                     Button(
                         onClick = {
+                            widgetPinRequestNonce += 1
                             val appWidgetManager = AppWidgetManager.getInstance(context)
                             val provider = ComponentName(
                                 context,
                                 com.waleed.vaulta.android.appwidget.VaultaHomeWidgetProvider::class.java
                             )
+                            val existingWidgetIds = try {
+                                appWidgetManager?.getAppWidgetIds(provider) ?: intArrayOf()
+                            } catch (_: Exception) {
+                                intArrayOf()
+                            }
+                            widgetAlreadyPinnedHint = existingWidgetIds.isNotEmpty()
+
                             val pinRequested = if (
                                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                                 appWidgetManager != null &&
                                 appWidgetManager.isRequestPinAppWidgetSupported
                             ) {
                                 try {
-                                    appWidgetManager.requestPinAppWidget(provider, null, null)
+                                    val callbackIntent = Intent(
+                                        context,
+                                        com.waleed.vaulta.android.appwidget.VaultaHomeWidgetProvider::class.java
+                                    ).apply {
+                                        action = com.waleed.vaulta.android.appwidget.VaultaHomeWidgetProvider.ACTION_WIDGET_PINNED
+                                    }
+                                    val pendingFlags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+                                        android.app.PendingIntent.FLAG_IMMUTABLE
+                                    val successCallback = android.app.PendingIntent.getBroadcast(
+                                        context,
+                                        2200 + widgetPinRequestNonce,
+                                        callbackIntent,
+                                        pendingFlags
+                                    )
+                                    appWidgetManager.requestPinAppWidget(provider, null, successCallback)
                                 } catch (_: Exception) {
                                     false
                                 }
@@ -1201,14 +1228,21 @@ fun ProfileScreen(
                                 false
                             }
 
-                            if (pinRequested) {
+                            if (!pinRequested) {
+                                showWidgetGuideDialog = true
+                            } else if (widgetPinRequestNonce > 1 || widgetAlreadyPinnedHint) {
                                 Toast.makeText(
                                     context,
-                                    "Confirm the prompt to place Vaulta on your Home screen",
+                                    "Pin prompt sent to launcher",
                                     Toast.LENGTH_SHORT
                                 ).show()
-                            } else {
                                 showWidgetGuideDialog = true
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Confirm the launcher prompt to place Vaulta on your Home screen",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         },
                         modifier = Modifier
@@ -1263,19 +1297,23 @@ fun ProfileScreen(
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ExpenseTextView(
-                                    text = "Your launcher did not accept automatic widget pinning. You can add Vaulta in seconds:",
+                                    text = if (widgetAlreadyPinnedHint) {
+                                        "Vaulta already has an active widget or your launcher limited repeat popups. You can add another widget anytime from your Home screen:"
+                                    } else {
+                                        "If your launcher dismissed or suppressed the pin popup, add Vaulta directly from your Home screen:"
+                                    },
                                     fontSize = 13.sp,
                                     color = LightGrey,
                                     lineHeight = 18.sp
                                 )
                                 ExpenseTextView(
-                                    text = "1. Touch and hold an empty space on your Home screen.\n2. Tap Widgets.\n3. Scroll to Vaulta → Vaulta Finance Summary and drag it onto your Home screen.",
+                                    text = "1. Tap \"Open Home Screen\" below and long-press an empty space.\n2. Tap Widgets → Android Widgets (on MIUI/HyperOS).\n3. Scroll to Vaulta → Vaulta Finance Summary and drag it onto your Home screen.",
                                     fontSize = 13.sp,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     lineHeight = 19.sp
                                 )
                                 ExpenseTextView(
-                                    text = "Note (Xiaomi / MIUI / HyperOS): If Widgets doesn't show it or blocks pinning, open App Info → Other permissions and enable \"Home screen shortcuts\".",
+                                    text = "Note (Xiaomi / MIUI / HyperOS): If Widgets doesn't show it or blocks pinning, open App Settings → Other permissions and enable \"Home screen shortcuts\".",
                                     fontSize = 12.sp,
                                     color = LightGrey,
                                     lineHeight = 17.sp
@@ -1288,19 +1326,36 @@ fun ProfileScreen(
                                     showWidgetGuideDialog = false
                                     try {
                                         context.startActivity(
-                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                                data = android.net.Uri.fromParts("package", context.packageName, null)
+                                            Intent(Intent.ACTION_MAIN).apply {
+                                                addCategory(Intent.CATEGORY_HOME)
+                                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
                                             }
                                         )
                                     } catch (_: Exception) {}
                                 }
                             ) {
-                                ExpenseTextView(text = "App Settings", color = Zinc, fontWeight = FontWeight.SemiBold)
+                                ExpenseTextView(text = "Open Home Screen", color = Zinc, fontWeight = FontWeight.Bold)
                             }
                         },
                         dismissButton = {
-                            TextButton(onClick = { showWidgetGuideDialog = false }) {
-                                ExpenseTextView(text = "Close", color = LightGrey)
+                            Row {
+                                TextButton(
+                                    onClick = {
+                                        showWidgetGuideDialog = false
+                                        try {
+                                            context.startActivity(
+                                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                    data = android.net.Uri.fromParts("package", context.packageName, null)
+                                                }
+                                            )
+                                        } catch (_: Exception) {}
+                                    }
+                                ) {
+                                    ExpenseTextView(text = "App Settings", color = LightGrey)
+                                }
+                                TextButton(onClick = { showWidgetGuideDialog = false }) {
+                                    ExpenseTextView(text = "Close", color = LightGrey)
+                                }
                             }
                         }
                     )
