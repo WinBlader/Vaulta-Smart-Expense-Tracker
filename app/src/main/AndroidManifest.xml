@@ -61,6 +61,7 @@
 
         <receiver
             android:name=".appwidget.VaultaHomeWidgetProvider"
+            android:enabled="true"
             android:exported="true"
             android:label="@string/widget_vaulta_name">
             <intent-filter>

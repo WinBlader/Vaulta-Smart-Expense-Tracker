@@ -1,5 +1,11 @@
 package com.waleed.vaulta.android.feature.profile
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
@@ -70,6 +76,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -104,6 +111,7 @@ fun ProfileScreen(
     val isIgnoringBatteryOptimizations by viewModel.isIgnoringBatteryOptimizations.collectAsStateWithLifecycle()
     val isSearchable by viewModel.isSearchable.collectAsStateWithLifecycle()
     var showCurrencyDialog by remember { mutableStateOf(false) }
+    var showWidgetGuideDialog by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
 
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
@@ -1143,6 +1151,159 @@ fun ProfileScreen(
                             onClick = { viewModel.onEvent(ProfileUiEvent.OnThemeChanged("SYSTEM")) }
                         )
                     }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // Home Screen Widget Card
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(16.dp, RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(20.dp)
+                ) {
+                    ExpenseTextView(
+                        text = "HOME SCREEN WIDGET",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = LightGrey,
+                        letterSpacing = 1.sp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    ExpenseTextView(
+                        text = "Pin live Total Balance, Today's spends, Monthly expenses, and + Add Expense right on your Home screen",
+                        fontSize = 13.sp,
+                        color = LightGrey,
+                        lineHeight = 18.sp
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Button(
+                        onClick = {
+                            val appWidgetManager = AppWidgetManager.getInstance(context)
+                            val provider = ComponentName(
+                                context,
+                                com.waleed.vaulta.android.appwidget.VaultaHomeWidgetProvider::class.java
+                            )
+                            val pinRequested = if (
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                appWidgetManager != null &&
+                                appWidgetManager.isRequestPinAppWidgetSupported
+                            ) {
+                                try {
+                                    appWidgetManager.requestPinAppWidget(provider, null, null)
+                                } catch (_: Exception) {
+                                    false
+                                }
+                            } else {
+                                false
+                            }
+
+                            if (pinRequested) {
+                                Toast.makeText(
+                                    context,
+                                    "Confirm the prompt to place Vaulta on your Home screen",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                showWidgetGuideDialog = true
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Zinc,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Widgets,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = Color.White
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        ExpenseTextView(
+                            text = "Add Home Screen Widget",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TextButton(
+                        onClick = { showWidgetGuideDialog = true },
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    ) {
+                        ExpenseTextView(
+                            text = "Not seeing it? View launcher setup steps",
+                            fontSize = 12.sp,
+                            color = Zinc,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                if (showWidgetGuideDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showWidgetGuideDialog = false },
+                        title = {
+                            ExpenseTextView(
+                                text = "Add Vaulta Widget",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ExpenseTextView(
+                                    text = "Your launcher did not accept automatic widget pinning. You can add Vaulta in seconds:",
+                                    fontSize = 13.sp,
+                                    color = LightGrey,
+                                    lineHeight = 18.sp
+                                )
+                                ExpenseTextView(
+                                    text = "1. Touch and hold an empty space on your Home screen.\n2. Tap Widgets.\n3. Scroll to Vaulta → Vaulta Finance Summary and drag it onto your Home screen.",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    lineHeight = 19.sp
+                                )
+                                ExpenseTextView(
+                                    text = "Note (Xiaomi / MIUI / HyperOS): If Widgets doesn't show it or blocks pinning, open App Info → Other permissions and enable \"Home screen shortcuts\".",
+                                    fontSize = 12.sp,
+                                    color = LightGrey,
+                                    lineHeight = 17.sp
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    showWidgetGuideDialog = false
+                                    try {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                data = android.net.Uri.fromParts("package", context.packageName, null)
+                                            }
+                                        )
+                                    } catch (_: Exception) {}
+                                }
+                            ) {
+                                ExpenseTextView(text = "App Settings", color = Zinc, fontWeight = FontWeight.SemiBold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showWidgetGuideDialog = false }) {
+                                ExpenseTextView(text = "Close", color = LightGrey)
+                            }
+                        }
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))

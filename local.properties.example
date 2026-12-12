@@ -9,3 +9,6 @@ SUPABASE_ANON_KEY=your-supabase-anon-key
 
 # Google One Tap / Sign-In OAuth 2.0 Web Client ID
 GOOGLE_WEB_CLIENT_ID=your-google-web-client-id.apps.googleusercontent.com
+
+# Client-Side AES-256-GCM Encryption Master Key (32-byte Base64; optional fallback for offline/CI tests)
+VAULTA_CLOUD_ENC_KEY=replace-with-32-byte-base64-aes-256-key

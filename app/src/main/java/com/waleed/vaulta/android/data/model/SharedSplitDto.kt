@@ -82,17 +82,20 @@ data class LegacySharedSplitDto(
     val notes: String? = null
 )
 
-fun SharedSplitEntity.toDto(resolvedCreatorId: String = creatorId): SharedSplitDto = SharedSplitDto(
+fun SharedSplitEntity.toDto(
+    resolvedCreatorId: String = creatorId,
+    cryptoManager: com.waleed.vaulta.android.data.crypto.CloudCryptoManager? = null
+): SharedSplitDto = SharedSplitDto(
     id = id,
     groupId = groupId?.trim()?.ifBlank { null } ?: id,
-    title = title,
+    title = cryptoManager?.encrypt(title) ?: title,
     totalAmount = totalAmount,
     splitAmount = splitAmount,
     creatorId = resolvedCreatorId,
     counterpartyId = counterpartyId?.trim()?.ifBlank { null },
-    participantName = counterpartyName,
+    participantName = cryptoManager?.encrypt(counterpartyName) ?: counterpartyName,
     counterpartyContact = counterpartyContact?.trim()?.ifBlank { null },
-    note = notes?.trim()?.ifBlank { null },
+    note = notes?.trim()?.ifBlank { null }?.let { cryptoManager?.encrypt(it) ?: it },
     date = timestamp,
     isSettled = status.equals("SETTLED", ignoreCase = true),
     settledAt = if (status.equals("SETTLED", ignoreCase = true)) System.currentTimeMillis() else null
@@ -100,47 +103,59 @@ fun SharedSplitEntity.toDto(resolvedCreatorId: String = creatorId): SharedSplitD
 
 fun SharedSplitEntity.toLegacyDto(
     resolvedCreatorId: String = creatorId,
-    resolvedCreatorName: String = creatorName
+    resolvedCreatorName: String = creatorName,
+    cryptoManager: com.waleed.vaulta.android.data.crypto.CloudCryptoManager? = null
 ): LegacySharedSplitDto = LegacySharedSplitDto(
     id = id,
     groupId = groupId?.trim()?.ifBlank { null } ?: id,
-    title = title,
+    title = cryptoManager?.encrypt(title) ?: title,
     totalAmount = totalAmount,
     splitAmount = splitAmount,
     creatorId = resolvedCreatorId,
-    creatorName = resolvedCreatorName,
+    creatorName = cryptoManager?.encrypt(resolvedCreatorName) ?: resolvedCreatorName,
     creatorContact = creatorContact?.trim()?.ifBlank { null },
     counterpartyId = counterpartyId?.trim()?.ifBlank { null },
-    counterpartyName = counterpartyName,
+    counterpartyName = cryptoManager?.encrypt(counterpartyName) ?: counterpartyName,
     counterpartyContact = counterpartyContact?.trim()?.ifBlank { null },
     direction = direction,
     status = status,
     timestamp = timestamp,
-    notes = notes?.trim()?.ifBlank { null }
+    notes = notes?.trim()?.ifBlank { null }?.let { cryptoManager?.encrypt(it) ?: it }
 )
 
 /**
  * Schema-resilient JsonObject parser supporting both (participant_name, note, date, is_settled)
- * and legacy (counterparty_name, notes, timestamp, status, creator_name, direction).
+ * and legacy (counterparty_name, notes, timestamp, status, creator_name, direction),
+ * transparently decrypting "enc:v1:..." fields while preserving legacy plaintext rows.
  */
-fun JsonObject.toSharedSplitEntity(resolvedCreatorName: String? = null): SharedSplitEntity? {
+fun JsonObject.toSharedSplitEntity(
+    resolvedCreatorName: String? = null,
+    cryptoManager: com.waleed.vaulta.android.data.crypto.CloudCryptoManager? = null
+): SharedSplitEntity? {
     val id = this["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
     val creatorId = this["creator_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
     val groupId = this["group_id"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
-    val title = this["title"]?.jsonPrimitive?.contentOrNull ?: "Split Bill"
+    val rawTitle = this["title"]?.jsonPrimitive?.contentOrNull
+    val title = rawTitle?.let { cryptoManager?.decryptSafe(it, "Split Bill") ?: it } ?: "Split Bill"
     val totalAmount = this["total_amount"]?.jsonPrimitive?.doubleOrNull
         ?: this["total_amount"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
         ?: 0.0
     val splitAmount = this["split_amount"]?.jsonPrimitive?.doubleOrNull
         ?: this["split_amount"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
         ?: 0.0
-    val creatorName = this["creator_name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() && it != "..." && !it.equals("Vaulta User", ignoreCase = true) }
+    val rawCreatorName = this["creator_name"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
+    val decryptedCreatorName = rawCreatorName?.let { cryptoManager?.decryptNullableSafe(it) ?: it }
+    val creatorName = decryptedCreatorName?.trim()?.takeIf { it.isNotBlank() && it != "..." && !it.equals("Vaulta User", ignoreCase = true) }
         ?: resolvedCreatorName?.trim()?.takeIf { it.isNotBlank() && it != "..." && !it.equals("Vaulta User", ignoreCase = true) }
         ?: ""
     val creatorContact = this["creator_contact"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
     val counterpartyId = this["counterparty_id"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
-    val participantName = this["participant_name"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
+    val rawParticipantName = this["participant_name"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
         ?: this["counterparty_name"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
+    val participantName = rawParticipantName
+        ?.let { cryptoManager?.decryptSafe(it, "Friend") ?: it }
+        ?.trim()
+        ?.ifBlank { null }
         ?: "Friend"
     val counterpartyContact = this["counterparty_contact"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
     val direction = this["direction"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null } ?: "OWED_TO_CREATOR"
@@ -158,8 +173,9 @@ fun JsonObject.toSharedSplitEntity(resolvedCreatorName: String? = null): SharedS
         ?: parseFlexibleTimestamp(this["created_at"])
         ?: System.currentTimeMillis()
 
-    val notes = this["note"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
+    val rawNotes = this["note"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
         ?: this["notes"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
+    val notes = rawNotes?.let { cryptoManager?.decryptNullableSafe(it) ?: it }?.trim()?.ifBlank { null }
 
     return SharedSplitEntity(
         id = id,
@@ -178,4 +194,20 @@ fun JsonObject.toSharedSplitEntity(resolvedCreatorName: String? = null): SharedS
         timestamp = timestamp,
         notes = notes
     )
+}
+
+fun JsonObject.hasUnencryptedSharedSplitFields(
+    cryptoManager: com.waleed.vaulta.android.data.crypto.CloudCryptoManager
+): Boolean {
+    val rawTitle = this["title"]?.jsonPrimitive?.contentOrNull?.trim()
+    val rawParticipant = this["participant_name"]?.jsonPrimitive?.contentOrNull?.trim()
+        ?: this["counterparty_name"]?.jsonPrimitive?.contentOrNull?.trim()
+    val rawCreatorName = this["creator_name"]?.jsonPrimitive?.contentOrNull?.trim()
+    val rawNote = this["note"]?.jsonPrimitive?.contentOrNull?.trim()
+        ?: this["notes"]?.jsonPrimitive?.contentOrNull?.trim()
+
+    return (!rawTitle.isNullOrBlank() && !cryptoManager.isEncrypted(rawTitle)) ||
+        (!rawParticipant.isNullOrBlank() && !cryptoManager.isEncrypted(rawParticipant)) ||
+        (!rawCreatorName.isNullOrBlank() && !cryptoManager.isEncrypted(rawCreatorName)) ||
+        (!rawNote.isNullOrBlank() && !cryptoManager.isEncrypted(rawNote))
 }

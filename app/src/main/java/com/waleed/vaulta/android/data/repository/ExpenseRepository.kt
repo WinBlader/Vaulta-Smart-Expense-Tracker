@@ -25,6 +25,9 @@ import com.waleed.vaulta.android.data.model.toDto
 import com.waleed.vaulta.android.data.model.toEntity
 import com.waleed.vaulta.android.data.model.toLegacyDto
 import com.waleed.vaulta.android.data.model.toSharedSplitEntity
+import com.waleed.vaulta.android.data.model.hasUnencryptedCreditOweFields
+import com.waleed.vaulta.android.data.model.hasUnencryptedFields
+import com.waleed.vaulta.android.data.model.hasUnencryptedSharedSplitFields
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -128,11 +131,17 @@ class ExpenseRepositoryImpl @Inject constructor(
     private val budgetManager: BudgetManager,
     private val sessionManager: UserSessionManager,
     private val supabaseAuthService: com.waleed.vaulta.android.data.auth.supabase.SupabaseAuthService,
-    @ApplicationContext private val context: Context? = null
+    @ApplicationContext private val context: Context? = null,
+    private val cloudCryptoManager: com.waleed.vaulta.android.data.crypto.CloudCryptoManager =
+        com.waleed.vaulta.android.data.crypto.CloudCryptoManager()
 ) : ExpenseRepository {
 
     private val creatorNameCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val resolvedProfileCache = java.util.concurrent.ConcurrentHashMap<String, ProfileDto>()
+    private val backfilledTransactionIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val backfilledSplitIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val backfilledCreditOweIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val backfilledRecapIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val repoWriteMutex = Mutex()
     private val ledgerDeltaMutex = Mutex()
     private val realtimeLifecycleMutex = Mutex()
@@ -1091,7 +1100,24 @@ class ExpenseRepositoryImpl @Inject constructor(
         }.decodeList<RemoteTransactionDto>()
 
         val currentLocalList = dao.getExpensesListForUser(effectiveUserId, fallbackEmail)
-        for (remote in remoteTransactions) {
+        val decryptedRemoteTransactions = mutableListOf<RemoteTransactionDto>()
+        val legacyRowsToBackfill = mutableListOf<ExpenseEntity>()
+
+        for (rawRemote in remoteTransactions) {
+            val hasLegacyPlaintext = (rawRemote.title.isNotBlank() && !cloudCryptoManager.isEncrypted(rawRemote.title)) ||
+                (rawRemote.category.isNotBlank() && !cloudCryptoManager.isEncrypted(rawRemote.category)) ||
+                (!rawRemote.note.isNullOrBlank() && !cloudCryptoManager.isEncrypted(rawRemote.note))
+
+            val plainTitle = cloudCryptoManager.decryptSafe(rawRemote.title, "Transaction")
+            val plainCategory = cloudCryptoManager.decryptSafe(rawRemote.category, "General")
+            val plainNote = cloudCryptoManager.decryptNullableSafe(rawRemote.note)
+            val remote = rawRemote.copy(
+                title = plainTitle,
+                category = plainCategory,
+                note = plainNote
+            )
+            decryptedRemoteTransactions.add(remote)
+
             val formattedDate = Utils.formatDateToHumanReadableForm(remote.dateMillis)
             val localType = when {
                 remote.isCreditOwe && remote.creditOweStatus.equals("YOU_OWE", ignoreCase = true) -> "You Owe"
@@ -1158,8 +1184,35 @@ class ExpenseRepositoryImpl @Inject constructor(
                     )
                 }
             }
+
+            if (cloudCryptoManager.isEnabled &&
+                hasLegacyPlaintext &&
+                backfilledTransactionIds.add(remote.id)
+            ) {
+                legacyRowsToBackfill.add(
+                    ExpenseEntity(
+                        id = localByUuid?.id,
+                        title = plainTitle,
+                        amount = remote.amount,
+                        date = formattedDate,
+                        type = localType,
+                        userId = effectiveUserId,
+                        note = plainNote,
+                        uuid = remote.id,
+                        isSynced = true
+                    )
+                )
+            }
         }
-        return remoteTransactions
+
+        if (legacyRowsToBackfill.isNotEmpty()) {
+            realtimeScope.launch {
+                for (legacyRow in legacyRowsToBackfill) {
+                    pushTransactionToCloud(legacyRow)
+                }
+            }
+        }
+        return decryptedRemoteTransactions
     }
 
     override suspend fun syncLedgerDelta(): Unit = withContext(Dispatchers.IO) {
@@ -1371,15 +1424,18 @@ class ExpenseRepositoryImpl @Inject constructor(
 
             val dateMillis = Utils.getMillisFromDate(expense.date)
 
+            val plainCategory = if (isCreditOwe) "Credit / Owe" else expense.title.ifBlank { "General" }
+            val plainNote = expense.note?.trim()?.ifBlank { null }
+
             val remoteDto = RemoteTransactionDto(
                 id = stableUuid,
                 userId = authUid,
-                title = expense.title,
+                title = cloudCryptoManager.encrypt(expense.title),
                 amount = expense.amount,
                 type = normalizedType,
-                category = if (isCreditOwe) "Credit / Owe" else expense.title.ifBlank { "General" },
+                category = cloudCryptoManager.encrypt(plainCategory),
                 paymentMethod = "App",
-                note = expense.note,
+                note = cloudCryptoManager.encryptNullable(plainNote),
                 dateMillis = dateMillis,
                 isCreditOwe = isCreditOwe,
                 creditOweStatus = creditOweStatus
@@ -1813,7 +1869,19 @@ class ExpenseRepositoryImpl @Inject constructor(
                 }
             }.decodeList<JsonObject>()
 
-            val parsedRemote = remoteJsonRows.mapNotNull { it.toSharedSplitEntity() }
+            val legacyCreatedSplitIds = remoteJsonRows.mapNotNull { row ->
+                val rowId = row["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val rowCreator = row["creator_id"]?.jsonPrimitive?.contentOrNull?.trim()
+                if (rowCreator == authUid && row.hasUnencryptedSharedSplitFields(cloudCryptoManager)) {
+                    rowId
+                } else {
+                    null
+                }
+            }.toSet()
+
+            val parsedRemote = remoteJsonRows.mapNotNull {
+                it.toSharedSplitEntity(cryptoManager = cloudCryptoManager)
+            }
 
             // Resolve creator & counterparty profiles via SECURITY DEFINER RPC get_vaulta_user_names(user_ids)
             val existingLocalSplits = sharedSplitDao.getAllSharedSplitsForSync(userKey)
@@ -1939,7 +2007,10 @@ class ExpenseRepositoryImpl @Inject constructor(
                 val needsSettlementPush = remoteMatch != null &&
                     local.status.equals("SETTLED", ignoreCase = true) &&
                     !remoteMatch.status.equals("SETTLED", ignoreCase = true)
-                remoteMatch == null || !local.isSynced || needsLink || needsSettlementPush
+                val needsEncryptionBackfill = cloudCryptoManager.isEnabled &&
+                    legacyCreatedSplitIds.contains(local.id) &&
+                    backfilledSplitIds.add(local.id)
+                remoteMatch == null || !local.isSynced || needsLink || needsSettlementPush || needsEncryptionBackfill
             }
             if (splitsToBatchPush.isNotEmpty()) {
                 pushSharedSplitsBatchToCloud(splitsToBatchPush)
@@ -2014,7 +2085,10 @@ class ExpenseRepositoryImpl @Inject constructor(
 
             val client = SupabaseClientProvider.client
             val primaryDtos = preparedSplits.map {
-                it.toDto(resolvedCreatorId = if (isValidUuid(it.creatorId)) it.creatorId else authUid)
+                it.toDto(
+                    resolvedCreatorId = if (isValidUuid(it.creatorId)) it.creatorId else authUid,
+                    cryptoManager = cloudCryptoManager
+                )
             }
             var pushed = false
             for (attempt in 1..2) {
@@ -2031,7 +2105,8 @@ class ExpenseRepositoryImpl @Inject constructor(
                         val legacyDtos = preparedSplits.map {
                             it.toLegacyDto(
                                 resolvedCreatorId = if (isValidUuid(it.creatorId)) it.creatorId else authUid,
-                                resolvedCreatorName = it.creatorName
+                                resolvedCreatorName = it.creatorName,
+                                cryptoManager = cloudCryptoManager
                             )
                         }
                         client.from("shared_splits").upsert(legacyDtos) {
@@ -2279,7 +2354,19 @@ class ExpenseRepositoryImpl @Inject constructor(
                 }
             }.decodeList<JsonObject>()
 
-            val remoteEntries = remoteJsonRows.mapNotNull { it.toCreditOweEntity() }
+            val legacyCreatedCreditOweIds = remoteJsonRows.mapNotNull { row ->
+                val rowId = row["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val rowUser = row["user_id"]?.jsonPrimitive?.contentOrNull?.trim()
+                if (rowUser == authUid && row.hasUnencryptedCreditOweFields(cloudCryptoManager)) {
+                    rowId
+                } else {
+                    null
+                }
+            }.toSet()
+
+            val remoteEntries = remoteJsonRows.mapNotNull {
+                it.toCreditOweEntity(cryptoManager = cloudCryptoManager)
+            }
 
             // Resolve creator & counterparty profiles via SECURITY DEFINER RPC get_vaulta_user_names(user_ids)
             val existingLocalCreditOwes = creditOweDao.getAllCreditOweForSync(userKey)
@@ -2384,7 +2471,10 @@ class ExpenseRepositoryImpl @Inject constructor(
                 val needsSettlementPush = remoteMatch != null &&
                     local.status.equals("SETTLED", ignoreCase = true) &&
                     !remoteMatch.status.equals("SETTLED", ignoreCase = true)
-                if (remoteMatch == null || needsLink || needsSettlementPush) {
+                val needsEncryptionBackfill = cloudCryptoManager.isEnabled &&
+                    legacyCreatedCreditOweIds.contains(local.id) &&
+                    backfilledCreditOweIds.add(local.id)
+                if (remoteMatch == null || needsLink || needsSettlementPush || needsEncryptionBackfill) {
                     pushCreditOweToCloud(local)
                 }
             }
@@ -2436,7 +2526,10 @@ class ExpenseRepositoryImpl @Inject constructor(
             )
 
             val client = SupabaseClientProvider.client
-            val primaryDto = preparedEntry.toDto(resolvedUserId = resolvedUserId)
+            val primaryDto = preparedEntry.toDto(
+                resolvedUserId = resolvedUserId,
+                cryptoManager = cloudCryptoManager
+            )
             var pushed = false
             for (attempt in 1..2) {
                 try {
@@ -2450,7 +2543,10 @@ class ExpenseRepositoryImpl @Inject constructor(
                 } catch (primaryErr: Exception) {
                     if (isSchemaColumnMismatchError(primaryErr)) {
                         Log.w("VaultaSync", "Primary credit_owe upsert schema mismatch (${primaryErr.message}), retrying legacy schema")
-                        val legacyDto = preparedEntry.toLegacyDto(resolvedUserId = resolvedUserId)
+                        val legacyDto = preparedEntry.toLegacyDto(
+                            resolvedUserId = resolvedUserId,
+                            cryptoManager = cloudCryptoManager
+                        )
                         client.from("credit_owe").upsert(legacyDto) {
                             onConflict = "id"
                         }
@@ -2527,20 +2623,34 @@ class ExpenseRepositoryImpl @Inject constructor(
                 .distinctBy { it.id }
 
             // Pull remote recaps that are missing locally or newer than local (respect unsynced outbox)
+            val legacyRecapsToBackfill = mutableListOf<MoneyRecapEntity>()
             for (remote in remoteList) {
                 val localMatch = localList.firstOrNull { it.id == remote.id }
                 if (localMatch != null && !localMatch.isSynced) continue
+                val entity = remote.toEntity(cryptoManager = cloudCryptoManager).copy(
+                    userId = if (isValidUuid(remote.userId)) remote.userId else userKey,
+                    isSynced = true
+                )
                 if (localMatch == null || remote.updatedAt >= localMatch.updatedAt) {
-                    val entity = remote.toEntity().copy(
-                        userId = if (isValidUuid(remote.userId)) remote.userId else userKey,
-                        isSynced = true
-                    )
                     moneyRecapDao.upsertMoneyRecap(entity)
+                }
+                if (cloudCryptoManager.isEnabled &&
+                    remote.hasUnencryptedFields(cloudCryptoManager) &&
+                    backfilledRecapIds.add(remote.id)
+                ) {
+                    legacyRecapsToBackfill.add(entity)
                 }
             }
 
+            // Backfill any legacy plaintext cloud recaps cleanly
+            for (legacyRecap in legacyRecapsToBackfill) {
+                pushMoneyRecapToCloud(legacyRecap)
+            }
+
             // Push any local recaps missing from remote, unsynced, or newer than remote
+            val backfilledIdsSet = legacyRecapsToBackfill.map { it.id }.toSet()
             for (local in localList) {
+                if (backfilledIdsSet.contains(local.id)) continue
                 val remoteMatch = remoteList.firstOrNull { it.id == local.id }
                 if (remoteMatch == null || !local.isSynced || local.updatedAt > remoteMatch.updatedAt) {
                     pushMoneyRecapToCloud(local)
@@ -2563,7 +2673,10 @@ class ExpenseRepositoryImpl @Inject constructor(
         }
         try {
             val resolvedUserId = if (isValidUuid(recap.userId)) recap.userId.trim() else authUid
-            val dto = recap.toDto(resolvedUserId = resolvedUserId)
+            val dto = recap.toDto(
+                resolvedUserId = resolvedUserId,
+                cryptoManager = cloudCryptoManager
+            )
             SupabaseClientProvider.client.from("money_recaps").upsert(dto) {
                 onConflict = "id"
             }

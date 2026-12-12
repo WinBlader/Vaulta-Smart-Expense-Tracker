@@ -73,43 +73,51 @@ data class LegacyCreditOweDto(
     val settledAt: Long? = null
 )
 
-fun CreditOweEntity.toDto(resolvedUserId: String = userId): CreditOweDto = CreditOweDto(
+fun CreditOweEntity.toDto(
+    resolvedUserId: String = userId,
+    cryptoManager: com.waleed.vaulta.android.data.crypto.CloudCryptoManager? = null
+): CreditOweDto = CreditOweDto(
     id = id,
     userId = resolvedUserId,
     counterpartyId = counterpartyId?.trim()?.ifBlank { null },
-    personName = personName,
+    personName = cryptoManager?.encrypt(personName) ?: personName,
     counterpartyContact = counterpartyContact?.trim()?.ifBlank { null },
     amount = amount,
     type = type,
-    note = note?.trim()?.ifBlank { null },
+    note = note?.trim()?.ifBlank { null }?.let { cryptoManager?.encrypt(it) ?: it },
     date = createdAt,
     isSettled = status.equals("SETTLED", ignoreCase = true),
     settledAt = settledAt
 )
 
-fun CreditOweEntity.toLegacyDto(resolvedUserId: String = userId): LegacyCreditOweDto = LegacyCreditOweDto(
+fun CreditOweEntity.toLegacyDto(
+    resolvedUserId: String = userId,
+    cryptoManager: com.waleed.vaulta.android.data.crypto.CloudCryptoManager? = null
+): LegacyCreditOweDto = LegacyCreditOweDto(
     id = id,
     userId = resolvedUserId,
     counterpartyId = counterpartyId?.trim()?.ifBlank { null },
-    personName = personName,
+    personName = cryptoManager?.encrypt(personName) ?: personName,
     counterpartyContact = counterpartyContact?.trim()?.ifBlank { null },
     type = type,
     amount = amount,
-    note = note?.trim()?.ifBlank { null },
+    note = note?.trim()?.ifBlank { null }?.let { cryptoManager?.encrypt(it) ?: it },
     status = status,
     createdAt = createdAt,
     settledAt = settledAt
 )
 
-fun CreditOweDto.toEntity(): CreditOweEntity = CreditOweEntity(
+fun CreditOweDto.toEntity(
+    cryptoManager: com.waleed.vaulta.android.data.crypto.CloudCryptoManager? = null
+): CreditOweEntity = CreditOweEntity(
     id = id,
     userId = userId,
     counterpartyId = counterpartyId?.trim()?.ifBlank { null },
-    personName = personName,
+    personName = cryptoManager?.decryptSafe(personName, "Friend") ?: personName,
     counterpartyContact = counterpartyContact?.trim()?.ifBlank { null },
     type = type,
     amount = amount,
-    note = note,
+    note = note?.let { cryptoManager?.decryptNullableSafe(it) ?: it },
     status = if (isSettled) "SETTLED" else "PENDING",
     createdAt = date,
     settledAt = settledAt
@@ -117,19 +125,24 @@ fun CreditOweDto.toEntity(): CreditOweEntity = CreditOweEntity(
 
 /**
  * Schema-resilient JsonObject parser supporting both (date, is_settled) and (created_at, status)
- * as well as bigint epoch millis or ISO-8601 timestamp strings.
+ * as well as bigint epoch millis or ISO-8601 timestamp strings, transparently decrypting "enc:v1:..."
+ * descriptive fields while preserving legacy plaintext rows.
  */
-fun JsonObject.toCreditOweEntity(): CreditOweEntity? {
+fun JsonObject.toCreditOweEntity(
+    cryptoManager: com.waleed.vaulta.android.data.crypto.CloudCryptoManager? = null
+): CreditOweEntity? {
     val id = this["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
     val userId = this["user_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
     val counterpartyId = this["counterparty_id"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
-    val personName = this["person_name"]?.jsonPrimitive?.contentOrNull?.trim() ?: ""
+    val rawPersonName = this["person_name"]?.jsonPrimitive?.contentOrNull?.trim() ?: ""
+    val personName = rawPersonName.let { cryptoManager?.decryptSafe(it, "Friend") ?: it }.trim()
     val counterpartyContact = this["counterparty_contact"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
     val amount = this["amount"]?.jsonPrimitive?.doubleOrNull
         ?: this["amount"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
         ?: 0.0
     val type = this["type"]?.jsonPrimitive?.contentOrNull ?: "CREDIT"
-    val note = this["note"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
+    val rawNote = this["note"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
+    val note = rawNote?.let { cryptoManager?.decryptNullableSafe(it) ?: it }?.trim()?.ifBlank { null }
 
     val isSettledBool = this["is_settled"]?.jsonPrimitive?.booleanOrNull
     val statusStr = this["status"]?.jsonPrimitive?.contentOrNull
@@ -157,6 +170,15 @@ fun JsonObject.toCreditOweEntity(): CreditOweEntity? {
         createdAt = dateMillis,
         settledAt = settledAt
     )
+}
+
+fun JsonObject.hasUnencryptedCreditOweFields(
+    cryptoManager: com.waleed.vaulta.android.data.crypto.CloudCryptoManager
+): Boolean {
+    val rawPersonName = this["person_name"]?.jsonPrimitive?.contentOrNull?.trim()
+    val rawNote = this["note"]?.jsonPrimitive?.contentOrNull?.trim()
+    return (!rawPersonName.isNullOrBlank() && !cryptoManager.isEncrypted(rawPersonName)) ||
+        (!rawNote.isNullOrBlank() && !cryptoManager.isEncrypted(rawNote))
 }
 
 internal fun parseFlexibleTimestamp(element: kotlinx.serialization.json.JsonElement?): Long? {

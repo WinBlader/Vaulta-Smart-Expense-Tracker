@@ -35,6 +35,7 @@
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 -keep class com.waleed.vaulta.android.data.notification.VaultaNotificationListenerService
+-keep public class * extends android.appwidget.AppWidgetProvider { *; }
 -keep class com.waleed.vaulta.android.appwidget.VaultaHomeWidgetProvider { *; }
 
 # --- Kotlinx Serialization & App DTOs ---

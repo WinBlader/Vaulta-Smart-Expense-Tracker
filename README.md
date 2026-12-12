@@ -72,7 +72,8 @@
 ### 6. 🔐 Flexible Authentication, Guest Mode & Cloud Sync
 - **Multiple Sign-In Options:** Supports Google Sign-In (AndroidX Credential Manager), Email & Password, Mobile Number & Password with international country code support, and Email/Phone OTP.
 - **Offline Guest Mode:** Full local functionality without creating an account or requiring network access.
-- **Account-Scoped Cloud Backup:** Authenticated accounts synchronize transactions, Credit/Owe ledgers, shared splits, money recaps, balances, and budget settings across devices via a secure backend with automatic background retry via WorkManager.
+- **Account-Scoped Cloud Backup & Client-Side AES-256-GCM Encryption:** Authenticated accounts synchronize transactions, Credit/Owe ledgers, shared splits, money recaps, balances, and budget settings across devices via a secure backend with automatic background retry via WorkManager. Descriptive text payloads (`title`, `category`, `note`, split/credit descriptions & display names, and Money Recap summaries) are encrypted client-side on-device using **AES-256-GCM** (`enc:v1:...` with per-record random 12-byte IVs) before upload—with automatic background backfill for legacy plaintext cloud rows—while RoomDB stays plaintext locally for fast search, widgets, analytics, and exports.
+- **One-Tap Home Screen Widget Pinning:** Add the `Vaulta Finance Summary` widget directly from `Profile → Add Home Screen Widget` (with guided launcher fallback on OEM launchers such as MIUI/HyperOS).
 - **Full Data Control:** Reset local workspace data anytime or permanently delete your account and associated cloud data directly from the Profile screen.
 
 ---
@@ -165,6 +166,7 @@ Vaulta-Smart-Expense-Tracker/
 │   │   │   │   ├── data/
 │   │   │   │   │   ├── auth/                # Auth services, OTP manager & phone normalization
 │   │   │   │   │   ├── budget/              # BudgetManager & spending/balance notification helpers
+│   │   │   │   │   ├── crypto/              # Client-side AES-256-GCM CloudCryptoManager
 │   │   │   │   │   ├── dao/                 # Room DAOs (expenses, credit/owe, splits, balance, recaps)
 │   │   │   │   │   ├── model/               # Room entities & network DTOs
 │   │   │   │   │   ├── notification/        # On-device NotificationListenerService & multi-channel parser
@@ -197,6 +199,8 @@ Vaulta-Smart-Expense-Tracker/
 ├── screenshots/                             # Showcase screenshots
 ├── PRIVACY_POLICY.md                        # Application Privacy Policy
 ├── SUPABASE_SETUP.sql                       # Supabase PostgreSQL schema, RPCs & RLS policies
+├── supabase/
+│   └── admin_decrypt.sql                    # Admin-only pgsodium AES-256-GCM decryption helper
 └── README.md                                # Project documentation
 ```
 
@@ -227,8 +231,9 @@ Vaulta-Smart-Expense-Tracker/
    SUPABASE_URL=https://your-project-ref.supabase.co
    SUPABASE_ANON_KEY=your-supabase-anon-key
    GOOGLE_WEB_CLIENT_ID=your-google-web-client-id.apps.googleusercontent.com
+   VAULTA_CLOUD_ENC_KEY=your-32-byte-base64-aes-256-key
    ```
-   *(If backend keys are omitted, Vaulta still builds and runs cleanly in offline Guest Mode.)*
+   *(If backend keys are omitted, Vaulta still builds and runs cleanly in offline Guest Mode and unit/CI tests use a safe fallback.)*
 
 3. **Optional Cloud Backend Setup:**
    If connecting your own Supabase project, run [`SUPABASE_SETUP.sql`](SUPABASE_SETUP.sql) in the Supabase SQL Editor to configure tables, normalized phone/contact lookup RPCs (`find_vaulta_user_by_phone`, `lookup_vaulta_contact`, `search_vaulta_users`), Row Level Security policies, and realtime two-way sync.
@@ -247,7 +252,7 @@ Vaulta-Smart-Expense-Tracker/
 
 ## 🔒 Privacy & Security
 
-- **Offline-First Storage:** Transactions, budgets, and ledgers are stored locally on your device and optionally backed up to a secure backend when signed in.
+- **Offline-First & Client-Side Cloud Encryption:** Transactions, budgets, and ledgers are stored locally on your device; when cloud sync is enabled by signing in, descriptive fields are encrypted client-side via **AES-256-GCM** (`enc:v1:...`) before upload to the secure backend.
 - **On-Device Alert Parsing:** When transaction auto-detection is enabled by the user, incoming SMS, UPI, banking app, and bank transaction email alerts are parsed strictly in memory on-device (without `READ_SMS` or `GET_ACCOUNTS`); raw notification text is never uploaded.
 - **No Data Selling or Ads:** Personal and financial data is never shared with advertisers or third-party data brokers.
 - **User Control:** Users can accept/review privacy disclosures upfront, reset local records, or permanently delete their account and cloud data in-app at any time.

@@ -5,8 +5,10 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_vaulta_bg"
     android:orientation="vertical"
-    android:paddingHorizontal="14dp"
-    android:paddingVertical="12dp">
+    android:paddingStart="14dp"
+    android:paddingEnd="14dp"
+    android:paddingTop="12dp"
+    android:paddingBottom="12dp">
 
     <!-- Top Header Row: Brand + Quick Add Button -->
     <LinearLayout
@@ -48,8 +50,10 @@
             android:background="@drawable/widget_add_btn_bg"
             android:ellipsize="end"
             android:maxLines="1"
-            android:paddingHorizontal="11dp"
-            android:paddingVertical="5dp"
+            android:paddingStart="11dp"
+            android:paddingEnd="11dp"
+            android:paddingTop="5dp"
+            android:paddingBottom="5dp"
             android:text="@string/widget_add_expense"
             android:textColor="#FFFFFF"
             android:textSize="11sp"
@@ -93,8 +97,10 @@
             android:layout_weight="1"
             android:background="@drawable/widget_stat_card_bg"
             android:orientation="vertical"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="6dp">
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
 
             <TextView
                 android:layout_width="wrap_content"
@@ -124,8 +130,10 @@
             android:layout_weight="1"
             android:background="@drawable/widget_stat_card_bg"
             android:orientation="vertical"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="6dp">
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
 
             <TextView
                 android:layout_width="wrap_content"

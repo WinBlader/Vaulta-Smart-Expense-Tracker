@@ -45,7 +45,10 @@ data class MoneyRecapDto(
     val updatedAt: Long
 )
 
-fun MoneyRecapEntity.toDto(resolvedUserId: String = userId): MoneyRecapDto = MoneyRecapDto(
+fun MoneyRecapEntity.toDto(
+    resolvedUserId: String = userId,
+    cryptoManager: com.waleed.vaulta.android.data.crypto.CloudCryptoManager? = null
+): MoneyRecapDto = MoneyRecapDto(
     id = id,
     userId = resolvedUserId,
     periodType = periodType,
@@ -54,20 +57,22 @@ fun MoneyRecapEntity.toDto(resolvedUserId: String = userId): MoneyRecapDto = Mon
     totalExpense = totalExpense,
     netSaved = netSaved,
     savingsRate = savingsRate,
-    topCategory = topCategory,
+    topCategory = topCategory?.takeIf { it.isNotBlank() }?.let { cryptoManager?.encrypt(it) ?: it },
     topCategoryAmount = topCategoryAmount,
-    topPayee = topPayee,
+    topPayee = topPayee?.takeIf { it.isNotBlank() }?.let { cryptoManager?.encrypt(it) ?: it },
     topPayeeCount = topPayeeCount,
-    peakDayOfWeek = peakDayOfWeek,
-    biggestExpenseTitle = biggestExpenseTitle,
+    peakDayOfWeek = peakDayOfWeek?.takeIf { it.isNotBlank() }?.let { cryptoManager?.encrypt(it) ?: it },
+    biggestExpenseTitle = biggestExpenseTitle?.takeIf { it.isNotBlank() }?.let { cryptoManager?.encrypt(it) ?: it },
     biggestExpenseAmount = biggestExpenseAmount,
     splitsCount = splitsCount,
     settledAmount = settledAmount,
-    personaTitle = personaTitle,
+    personaTitle = cryptoManager?.encrypt(personaTitle) ?: personaTitle,
     updatedAt = updatedAt
 )
 
-fun MoneyRecapDto.toEntity(): MoneyRecapEntity = MoneyRecapEntity(
+fun MoneyRecapDto.toEntity(
+    cryptoManager: com.waleed.vaulta.android.data.crypto.CloudCryptoManager? = null
+): MoneyRecapEntity = MoneyRecapEntity(
     id = id,
     userId = userId,
     periodType = periodType,
@@ -76,15 +81,25 @@ fun MoneyRecapDto.toEntity(): MoneyRecapEntity = MoneyRecapEntity(
     totalExpense = totalExpense,
     netSaved = netSaved,
     savingsRate = savingsRate,
-    topCategory = topCategory,
+    topCategory = topCategory?.let { cryptoManager?.decryptNullableSafe(it) ?: it },
     topCategoryAmount = topCategoryAmount,
-    topPayee = topPayee,
+    topPayee = topPayee?.let { cryptoManager?.decryptNullableSafe(it) ?: it },
     topPayeeCount = topPayeeCount,
-    peakDayOfWeek = peakDayOfWeek,
-    biggestExpenseTitle = biggestExpenseTitle,
+    peakDayOfWeek = peakDayOfWeek?.let { cryptoManager?.decryptNullableSafe(it) ?: it },
+    biggestExpenseTitle = biggestExpenseTitle?.let { cryptoManager?.decryptNullableSafe(it) ?: it },
     biggestExpenseAmount = biggestExpenseAmount,
     splitsCount = splitsCount,
     settledAmount = settledAmount,
-    personaTitle = personaTitle,
+    personaTitle = cryptoManager?.decryptSafe(personaTitle, "The Steady Tracker") ?: personaTitle,
     updatedAt = updatedAt
 )
+
+fun MoneyRecapDto.hasUnencryptedFields(
+    cryptoManager: com.waleed.vaulta.android.data.crypto.CloudCryptoManager
+): Boolean {
+    return (personaTitle.isNotBlank() && !cryptoManager.isEncrypted(personaTitle)) ||
+        (!topCategory.isNullOrBlank() && !cryptoManager.isEncrypted(topCategory)) ||
+        (!topPayee.isNullOrBlank() && !cryptoManager.isEncrypted(topPayee)) ||
+        (!peakDayOfWeek.isNullOrBlank() && !cryptoManager.isEncrypted(peakDayOfWeek)) ||
+        (!biggestExpenseTitle.isNullOrBlank() && !cryptoManager.isEncrypted(biggestExpenseTitle))
+}

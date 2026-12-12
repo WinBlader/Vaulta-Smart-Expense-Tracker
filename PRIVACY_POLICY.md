@@ -1,6 +1,6 @@
 # Privacy Policy for Vaulta - Smart Expense Tracker
 
-**Last updated:** December 11th, 2026
+**Last updated:** December 12th, 2026
 
 **Vaulta - Smart Expense Tracker** ("Vaulta", "we", "us", or "our"), developed by winblader.org, respects your privacy and is committed to protecting the personal data of our users. This Privacy Policy explains how your information is collected, used, and stored when you use the Vaulta Android application (`com.waleed.vaulta.android`).
 
@@ -22,7 +22,8 @@ When you choose to register or sign in using Email, Mobile Number, or Google Sig
 - **Shared Splits, Universal Ledger & Contact Lookup:** When you create a group bill split or Credit/Owe entry and enter a participant's email address or phone number, our secure backend performs an exact-match lookup solely to verify if a registered Vaulta account exists and confirm their display name so the split can be automatically linked to them. The lookup only confirms registration status and display name; it never exposes user directories, contact lists, or non-matching accounts. Users can add or update their phone number in their Profile to retroactively link any shared splits previously assigned to their contact information. Entries created without a linked contact remain private to your own account and device. Participants can be entered manually or selected using the optional on-device contact picker.
 - **Budget & Regional Preferences:** Monthly budget caps, spending limits, and selected currency preference (`currency_code`).
 - **Dedicated Credit & Owe Ledger:** Credit and Owe obligations and group split shares are maintained in dedicated database tables (`credit_owe` and `shared_splits`), ensuring your personal spending statistics, monthly budget charts, and income analytics are never inflated or polluted.
-- **Storage & Cloud Backup:** By default, all financial data is stored locally on your device in a secure SQLite database (Room). When signed in with an authenticated account, your profile, transaction records, Credit/Owe obligations, shared splits, Money Recap snapshots, notes, monthly budget, balances, and currency preference synchronize with our secure backend protected by Row-Level Security (`auth.uid() = user_id`) so your data is preserved across app uninstalls, device switches, and reinstalls.
+- **Storage & Cloud Backup:** By default, all financial data is stored locally on your device in a secure SQLite database (Room). When signed in with an authenticated account, your profile, transaction records, Credit/Owe obligations, shared splits, Money Recap snapshots, notes, monthly budget, balances, and currency preference synchronize with our secure backend protected by Row-Level Security (`auth.uid() = user_id`) so your data is preserved across app uninstalls, device switches, and reinstalls. Before leaving your device for optional cloud sync, descriptive transaction fields (`title`, `category`, `note`), shared split and Credit/Owe descriptions (`title`, participant/person display names, notes), and Money Recap summaries are encrypted client-side using **AES-256-GCM** (`enc:v1:...`).
+- **Home Screen Widget:** Vaulta offers an optional on-device Android Home Screen Widget (`Vaulta Finance Summary`) that displays your locally stored Total Balance, Today's spends, and Monthly expenses directly from RoomDB preferences/tables without any extra network calls or tracking.
 
 ### C. Device Permissions & Services
 - **Contacts (`READ_CONTACTS`):** Strictly optional permission used solely to open an on-device contact picker when adding participants in Split Bill or Credit/Owe. Vaulta accesses contact details locally on your device only when you explicitly tap "Pick Contact" to auto-fill the participant's name and phone number. Vaulta never uploads, syncs, bulk-scans, or stores your device address book; only the single contact you intentionally pick is looked up via exact match against our secure backend to link registered accounts.
@@ -52,7 +53,7 @@ We do **not** use third-party advertising SDKs, and we do **not** sell, rent, or
 
 ## 3. Data Storage & Security
 - **Data in Transit:** All network requests (authentication, API sync) are encrypted using HTTPS / TLS encryption.
-- **Data at Rest:** Data stored locally on your device is protected by the Android sandbox operating system security. Cloud data is stored behind authenticated, row-level security policies.
+- **Data at Rest:** Data stored locally on your device is protected by the Android sandbox operating system security. Cloud-synced descriptive text fields (transaction titles, categories, and notes; split bill & Credit/Owe titles, names, and notes; and Money Recap summaries) are additionally encrypted client-side on-device using **AES-256-GCM** before upload and stored behind authenticated, row-level security policies.
 
 ---
 
